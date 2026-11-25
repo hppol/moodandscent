@@ -160,6 +160,7 @@ def interpret_request(client, vocab: dict, caption: str, mood_text: str, weather
     system = f"""
     You are a fragrance consultant. Translate the user's outfit, situation and the weather
     into the scent profile they would want. Do NOT name any perfume.
+    Do not assume a gender from the outfit; treat every scent family as wearable by anyone.
     Use ONLY words from these vocabularies (exact lowercase spelling):
     ACCORDS: {", ".join(vocab["accords"])}
     NOTES: {", ".join(vocab["notes"])}
@@ -169,7 +170,6 @@ def interpret_request(client, vocab: dict, caption: str, mood_text: str, weather
       "accords": [3-6 accords that fit],
       "notes": [3-8 notes that fit],
       "avoid": [accords or notes to avoid, e.g. heavy ones for a small classroom; may be empty],
-      "gender": "any" | "feminine" | "masculine"   (use "any" unless the user explicitly asks),
       "summary_kr": "해석한 취향을 한 문장으로 요약"
     }}
     """
@@ -181,9 +181,25 @@ def interpret_request(client, vocab: dict, caption: str, mood_text: str, weather
     profile["accords"] = [a for a in profile.get("accords", []) if a in accord_set]
     profile["notes"] = [n for n in profile.get("notes", []) if n in note_set]
     profile["avoid"] = [x for x in profile.get("avoid", []) if x in accord_set or x in note_set]
-    if profile.get("gender") not in ("any", "feminine", "masculine"):
-        profile["gender"] = "any"
+    # 성별은 AI가 정하지 않음: 착장 사진으로는 좁히지 않고, 글에서 직접 요청할 때만 적용
+    profile["gender"] = requested_gender(mood_text)
     return profile
+
+
+_MASCULINE_WORDS = ("남성용", "남자용", "남성 향수", "남자 향수", "남성향수", "남자향수", "남성적", "남성스러",
+                    "남자다운", "남자다움", "for men", "men's", "masculine")
+_FEMININE_WORDS = ("여성용", "여자용", "여성 향수", "여자 향수", "여성향수", "여자향수", "여성적", "여성스러",
+                   "여자다운", "여자다움", "for women", "women's", "feminine")
+
+
+def requested_gender(mood_text: str) -> str:
+    """요즘 향수는 대부분 유니섹스로 쓰이므로 기본은 'any'. 사용자가 글에서 명시한 경우에만 좁힘"""
+    text = mood_text.lower()
+    wants_m = any(w in text for w in _MASCULINE_WORDS)
+    wants_f = any(w in text for w in _FEMININE_WORDS)
+    if wants_m == wants_f:
+        return "any"
+    return "masculine" if wants_m else "feminine"
 
 
 def _candidate_line(p: dict) -> str:

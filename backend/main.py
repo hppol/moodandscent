@@ -146,7 +146,9 @@ def curate(image_bytes: bytes | None, mood_text: str, scope: str = "all") -> dic
 
     # 3. Stable Diffusion: 무드보드 이미지 생성 (GPU에서 1초 미만)
     t = time.perf_counter()
-    sd_image = sd_pipe(prompt=raw_sd_prompt, num_inference_steps=4, guidance_scale=0.0).images[0]
+    # 매거진 카드의 가로로 긴 칸에 맞춰 가로 비율(640x448)로 생성
+    sd_image = sd_pipe(prompt=raw_sd_prompt, num_inference_steps=4, guidance_scale=0.0,
+                       width=640, height=448).images[0]
     buffered = io.BytesIO()
     sd_image.save(buffered, format="JPEG", quality=95)
     img_base64 = base64.b64encode(buffered.getvalue()).decode("utf-8")

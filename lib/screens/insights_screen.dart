@@ -98,7 +98,8 @@ class _InsightsScreenState extends State<InsightsScreen> {
   // [1] 취향 리포트
   // =====================================================================
   Widget _buildTasteReport() {
-    // 진열장 추천 향수의 상위 3개 어코드(1점) + 👍한 향수(2점) + 실제로 뿌린 향수(3점, 가장 강한 신호)
+    // 각 향수의 상위 3개 어코드에 점수: 추천받음(1) · 위시(1.5) · 👍(2) · 실제로 뿌림(3, 가장 강한 신호)
+    // 👎한 향수의 어코드는 2점씩 빼고, 0점 이하가 된 계열은 목록에서 제외
     final scores = <String, double>{};
     final brands = <String, int>{};
     for (final item in _history) {
@@ -122,6 +123,23 @@ class _InsightsScreenState extends State<InsightsScreen> {
         scores[a] = (scores[a] ?? 0) + 3;
       }
     }
+    for (final w in _wishlist) {
+      final p = Map<String, dynamic>.from(w['perfume'] ?? {});
+      for (final a in List<String>.from(p['accords'] ?? []).take(3)) {
+        scores[a] = (scores[a] ?? 0) + 1.5;
+      }
+    }
+    final dislikes = _feedback.where((f) => f['vote'] == -1).toList();
+    final avoided = <String, int>{}; // 👎한 향수들에 자주 나온 계열
+    for (final f in dislikes) {
+      for (final a in List<String>.from(f['accords'] ?? []).take(3)) {
+        scores[a] = (scores[a] ?? 0) - 2;
+        avoided[a] = (avoided[a] ?? 0) + 1;
+      }
+    }
+    scores.removeWhere((_, v) => v <= 0);
+    final avoidedAccords = avoided.entries.toList()
+      ..sort((a, b) => b.value.compareTo(a.value));
     final total = scores.values.fold<double>(0, (a, b) => a + b);
     final topAccords = scores.entries.toList()
       ..sort((a, b) => b.value.compareTo(a.value));
@@ -147,7 +165,7 @@ class _InsightsScreenState extends State<InsightsScreen> {
           ),
           const SizedBox(height: 24),
           _sectionTitle('나의 향 계열 TOP 8',
-              '추천받은 향수(1점), 👍한 향수(2점), 실제로 뿌린 향수(3점)의 향 계열로 계산했어요.'),
+              '추천(1점) · 위시(1.5점) · 👍(2점) · 실제 착용(3점)을 더하고, 👎한 향수의 계열은 2점씩 뺐어요.'),
           const SizedBox(height: 14),
           if (topAccords.isEmpty)
             _emptyHint('추천을 받거나 👍를 누르면 취향 리포트가 채워져요.')
@@ -160,6 +178,39 @@ class _InsightsScreenState extends State<InsightsScreen> {
                 }).toList(),
               ),
             ),
+          if (avoidedAccords.isNotEmpty) ...[
+            const SizedBox(height: 24),
+            _sectionTitle('덜 맞는 향 계열',
+                '👎를 누른 향수 ${dislikes.length}개에 자주 나온 계열이에요.'),
+            const SizedBox(height: 12),
+            _card(
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 6),
+                child: Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: avoidedAccords.take(6).map((e) {
+                    return Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 5),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFF6ECE8),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: const Color(0xFFE8D5CE)),
+                      ),
+                      child: Text(
+                        '${accordLabel(e.key)}  ${e.value}',
+                        style: GoogleFonts.notoSans(
+                            fontSize: 12.5,
+                            fontWeight: FontWeight.w600,
+                            color: const Color(0xFF7A4A40)),
+                      ),
+                    );
+                  }).toList(),
+                ),
+              ),
+            ),
+          ],
           if (topBrands.isNotEmpty) ...[
             const SizedBox(height: 24),
             _sectionTitle('자주 추천된 브랜드', null),

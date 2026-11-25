@@ -45,7 +45,7 @@ class _HomeScreenState extends State<HomeScreen> {
     });
   }
 
-  /// quick=false: 사진 + 글로 추천(/analyze), quick=true: 사진 없이 글만으로 빠른 추천(/quick)
+  /// quick=false: 사진 + 글로 추천(/analyze), quick=true: 사진 없이 글만으로 추천(/quick)
   /// scope='mine': 내 향수(위시리스트·좋아요·착용 기록) 안에서만 추천
   Future<void> _requestCuration({bool quick = false, String scope = 'all'}) async {
     if (!quick && _selectedImageBytes == null) {
@@ -226,7 +226,7 @@ class _HomeScreenState extends State<HomeScreen> {
           IconButton(
             icon: const Icon(Icons.favorite_border,
                 color: Color(0xFF222222), size: 22),
-            tooltip: '위시리스트',
+            tooltip: 'MY PICKS (위시 · 좋아요 · 별로예요)',
             onPressed: () {
               Navigator.push(
                 context,
@@ -627,7 +627,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
               const SizedBox(height: 12),
 
-              // ⚡ 사진 없이 빠른 추천
+              // 사진 없이 글과 날씨만으로 추천
               OutlinedButton.icon(
                 onPressed: _isLoading ? null : _showQuickSheet,
                 style: OutlinedButton.styleFrom(
@@ -639,9 +639,9 @@ class _HomeScreenState extends State<HomeScreen> {
                     borderRadius: BorderRadius.circular(14),
                   ),
                 ),
-                icon: const Icon(Icons.bolt, size: 19, color: Color(0xFF8C7B65)),
+                icon: const Icon(Icons.edit_note, size: 21, color: Color(0xFF8C7B65)),
                 label: Text(
-                  '사진 없이 빠른 추천',
+                  '사진 없이 추천받기',
                   style: GoogleFonts.notoSans(
                       fontSize: 14, fontWeight: FontWeight.w700),
                 ),
@@ -655,12 +655,12 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  // 빠른 추천 범위 선택: 전체 DB / 내 향수 안에서
+  // 사진 없이 추천 범위 선택: 전체 DB / 내 향수 안에서
   void _showQuickSheet() {
     if (_textController.text.trim().isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('빠른 추천도 오늘의 일정이나 원하는 분위기를 한 줄 적어주세요.'),
+          content: Text('사진 없이 추천받을 때도 오늘의 일정이나 원하는 분위기를 한 줄 적어주세요.'),
           behavior: SnackBarBehavior.floating,
         ),
       );
@@ -717,7 +717,7 @@ class _HomeScreenState extends State<HomeScreen> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text('⚡ 빠른 추천',
+            Text('사진 없이 추천받기',
                 style: GoogleFonts.notoSans(
                     fontSize: 17, fontWeight: FontWeight.w800)),
             const SizedBox(height: 4),

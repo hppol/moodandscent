@@ -22,7 +22,7 @@ class ResultScreen extends StatefulWidget {
   final String historyId;
   final String historyDate;
   final String userStory;
-  // 탭 이름 (빠른 추천 '내 향수 안에서' 모드에서는 다른 이름 사용)
+  // 탭 이름 (사진 없이 추천의 '내 향수 안에서' 모드에서는 다른 이름 사용)
   final List<String> tabLabels;
 
   const ResultScreen({
@@ -788,10 +788,8 @@ ${widget.tpoAnalysis}
                     child: GestureDetector(
                       onTap: () => _openImagePreview(context, imageBytes),
                       child: Container(
-                        constraints: const BoxConstraints(
-                          maxWidth: 360,
-                          maxHeight: 360,
-                        ),
+                        // 이미지 원본 비율 그대로 (새 무드보드는 가로형, 이전 기록은 정사각형)
+                        constraints: const BoxConstraints(maxWidth: 360),
                         decoration: BoxDecoration(
                           color: Colors.white,
                           borderRadius: BorderRadius.circular(24),
@@ -813,9 +811,8 @@ ${widget.tpoAnalysis}
                             children: [
                               Image.memory(
                                 imageBytes,
-                                fit: BoxFit.cover,
+                                fit: BoxFit.fitWidth,
                                 width: double.infinity,
-                                height: double.infinity,
                               ),
                               Positioned(
                                 bottom: 12,

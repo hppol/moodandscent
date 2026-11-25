@@ -37,6 +37,8 @@ class ScentStore {
           'name': perfume['name'] ?? '',
           'accords': perfume['accords'] ?? [],
           'vote': vote,
+          // MY PICKS 목록에서 상세 화면을 열 수 있도록 사실 정보도 함께 보관
+          'perfume': factSnapshot(perfume),
           'updatedAt': FieldValue.serverTimestamp(),
         });
       }
@@ -49,7 +51,10 @@ class ScentStore {
 
   static Future<List<Map<String, dynamic>>> getAllFeedback() async {
     try {
-      final snapshot = await _db.collection('feedback').get();
+      final snapshot = await _db
+          .collection('feedback')
+          .orderBy('updatedAt', descending: true)
+          .get();
       return snapshot.docs.map((d) => d.data()).toList();
     } catch (e) {
       debugPrint('피드백 목록 실패: $e');

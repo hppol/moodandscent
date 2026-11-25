@@ -1,10 +1,15 @@
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
+import 'package:http/http.dart' as http;
+import '../config.dart';
 import '../services/scent_store.dart';
 import 'perfume_detail_screen.dart';
 import 'search_screen.dart';
 
-// 위시리스트: 결과 화면에서 ♡를 누른 향수 모음 (Firestore 'wishlist')
+// MY PICKS: 내가 반응을 남긴 향수 모음
+// - 위시: 사고 싶은 향수 (Firestore 'wishlist')
+// - 좋아요 / 별로예요: 다음 추천에 반영되는 피드백 (Firestore 'feedback')
 class WishlistScreen extends StatefulWidget {
   const WishlistScreen({super.key});
 
@@ -12,8 +17,12 @@ class WishlistScreen extends StatefulWidget {
   State<WishlistScreen> createState() => _WishlistScreenState();
 }
 
+enum _PickKind { wish, like, dislike }
+
 class _WishlistScreenState extends State<WishlistScreen> {
-  List<Map<String, dynamic>> _items = [];
+  List<Map<String, dynamic>> _wishes = [];
+  List<Map<String, dynamic>> _likes = [];
+  List<Map<String, dynamic>> _dislikes = [];
   bool _isLoading = true;
 
   @override
@@ -22,86 +31,223 @@ class _WishlistScreenState extends State<WishlistScreen> {
     _load();
   }
 
+  // 피드백 문서에 사실 정보(perfume)가 없으면(이전 버전에서 남긴 기록) 저장된 최소 정보로 대체
+  Map<String, dynamic> _perfumeOf(Map<String, dynamic> doc) {
+    final perfume = Map<String, dynamic>.from(doc['perfume'] ?? {});
+    if (perfume.isNotEmpty) return perfume;
+    return {
+      'id': doc['perfumeId'] ?? '',
+      'brand': doc['brand'] ?? '',
+      'name': doc['name'] ?? '',
+      'accords': doc['accords'] ?? [],
+    };
+  }
+
   Future<void> _load() async {
-    final items = await ScentStore.getWishlist();
-    if (mounted) {
-      setState(() {
-        _items = items;
-        _isLoading = false;
-      });
+    final results = await Future.wait([
+      ScentStore.getWishlist(),
+      ScentStore.getAllFeedback(),
+    ]);
+    if (!mounted) return;
+    final feedback = results[1];
+    setState(() {
+      _wishes = results[0].map(_perfumeOf).toList();
+      _likes = feedback.where((f) => f['vote'] == 1).map(_perfumeOf).toList();
+      _dislikes =
+          feedback.where((f) => f['vote'] == -1).map(_perfumeOf).toList();
+      _isLoading = false;
+    });
+  }
+
+  Future<void> _remove(_PickKind kind, Map<String, dynamic> perfume) async {
+    final ok = kind == _PickKind.wish
+        ? await ScentStore.setWished(perfume, false)
+        : await ScentStore.setVote(perfume, 0);
+    await _load();
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(!ok
+            ? '변경에 실패했습니다.'
+            : switch (kind) {
+                _PickKind.wish => '위시리스트에서 뺐습니다.',
+                _PickKind.like => '좋아요를 취소했습니다.',
+                _PickKind.dislike => '별로예요를 취소했습니다. 다시 추천 후보에 포함돼요.',
+              }),
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
+  }
+
+  // 최소 정보만 있는 향수는 상세 화면을 열기 전에 서버 DB에서 전체 정보를 찾아 채움
+  Future<Map<String, dynamic>> _fullInfo(Map<String, dynamic> perfume) async {
+    if (perfume['tier'] != null) return perfume;
+    try {
+      final uri = Uri.parse('$kApiBaseUrl/perfumes/search')
+          .replace(queryParameters: {'q': '${perfume['name']}', 'limit': '30'});
+      final res = await http.get(uri);
+      final results = List<Map<String, dynamic>>.from(
+          jsonDecode(utf8.decode(res.bodyBytes))['results'] ?? []);
+      return results.firstWhere((r) => r['id'] == perfume['id'],
+          orElse: () => perfume);
+    } catch (_) {
+      return perfume;
     }
   }
 
-  Future<void> _remove(Map<String, dynamic> perfume) async {
-    await ScentStore.setWished(perfume, false);
-    _load();
+  Future<void> _openDetail(Map<String, dynamic> perfume) async {
+    final full = await _fullInfo(perfume);
+    if (!mounted) return;
+    await Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => PerfumeDetailScreen(perfume: full)),
+    );
+    _load(); // 상세 화면에서 반응을 바꿨을 수 있음
   }
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      appBar: AppBar(
-        backgroundColor: Colors.transparent,
-        elevation: 0,
-        centerTitle: true,
-        leading: IconButton(
-          icon: const Icon(Icons.arrow_back_ios_new,
-              size: 18, color: Color(0xFF222222)),
-          onPressed: () => Navigator.pop(context),
-        ),
-        title: Text(
-          'MY WISHLIST',
-          style: GoogleFonts.cormorantGaramond(
-            letterSpacing: 3.5,
-            fontWeight: FontWeight.w800,
-            fontSize: 17,
-            color: const Color(0xFF1E1E1E),
+    return DefaultTabController(
+      length: 3,
+      child: Scaffold(
+        appBar: AppBar(
+          backgroundColor: Colors.transparent,
+          elevation: 0,
+          centerTitle: true,
+          leading: IconButton(
+            icon: const Icon(Icons.arrow_back_ios_new,
+                size: 18, color: Color(0xFF222222)),
+            onPressed: () => Navigator.pop(context),
+          ),
+          title: Text(
+            'MY PICKS',
+            style: GoogleFonts.cormorantGaramond(
+              letterSpacing: 3.5,
+              fontWeight: FontWeight.w800,
+              fontSize: 17,
+              color: const Color(0xFF1E1E1E),
+            ),
+          ),
+          actions: [
+            IconButton(
+              icon:
+                  const Icon(Icons.search, size: 22, color: Color(0xFF222222)),
+              tooltip: '향수 검색해서 담기',
+              onPressed: () async {
+                await Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (_) => const SearchScreen()),
+                );
+                _load();
+              },
+            ),
+          ],
+          bottom: TabBar(
+            labelColor: const Color(0xFF1F1F1F),
+            unselectedLabelColor: const Color(0xFF8C8374),
+            indicatorColor: const Color(0xFF8C7B65),
+            labelStyle: GoogleFonts.notoSans(
+                fontSize: 13.5, fontWeight: FontWeight.w700),
+            unselectedLabelStyle: GoogleFonts.notoSans(
+                fontSize: 13.5, fontWeight: FontWeight.w500),
+            tabs: [
+              Tab(text: '♡ 위시 ${_wishes.length}'),
+              Tab(text: '👍 좋아요 ${_likes.length}'),
+              Tab(text: '👎 별로예요 ${_dislikes.length}'),
+            ],
           ),
         ),
-        actions: [
-          IconButton(
-            icon: const Icon(Icons.search, size: 22, color: Color(0xFF222222)),
-            tooltip: '향수 검색해서 담기',
-            onPressed: () async {
-              await Navigator.push(
-                context,
-                MaterialPageRoute(builder: (_) => const SearchScreen()),
-              );
-              _load();
-            },
-          ),
-        ],
+        body: _isLoading
+            ? const Center(
+                child: CircularProgressIndicator(color: Color(0xFF8C7B65)))
+            : TabBarView(
+                children: [
+                  _buildTab(
+                    kind: _PickKind.wish,
+                    items: _wishes,
+                    hint: '사고 싶은 향수 모음이에요. 추천에는 영향을 주지 않아요.',
+                    emptyIcon: Icons.favorite_border,
+                    emptyTitle: '아직 담은 향수가 없습니다',
+                    emptyBody: '추천 결과나 🔍 향수 검색에서 ♡ 위시 버튼을 눌러 사고 싶은 향수를 모아보세요.',
+                  ),
+                  _buildTab(
+                    kind: _PickKind.like,
+                    items: _likes,
+                    hint: '이 향수들과 비슷한 향 계열이 다음 추천에서 우선돼요.',
+                    emptyIcon: Icons.thumb_up_outlined,
+                    emptyTitle: '아직 좋아요한 향수가 없습니다',
+                    emptyBody: '마음에 드는 향수에 👍를 누르면 비슷한 계열을 더 추천해 드려요.',
+                  ),
+                  _buildTab(
+                    kind: _PickKind.dislike,
+                    items: _dislikes,
+                    hint: '이 향수들은 추천 후보에서 빠져 있어요. 취소하면 다시 추천될 수 있어요.',
+                    emptyIcon: Icons.thumb_down_outlined,
+                    emptyTitle: '별로예요를 누른 향수가 없습니다',
+                    emptyBody: '취향이 아닌 향수에 👎를 누르면 다음 추천부터 제외돼요.',
+                  ),
+                ],
+              ),
       ),
-      body: _isLoading
-          ? const Center(
-              child: CircularProgressIndicator(color: Color(0xFF8C7B65)))
-          : _items.isEmpty
-              ? _buildEmptyState()
-              : ListView.separated(
-                  padding: const EdgeInsets.fromLTRB(20, 8, 20, 32),
-                  itemCount: _items.length,
-                  separatorBuilder: (_, _) => const SizedBox(height: 10),
-                  itemBuilder: (context, i) {
-                    final perfume =
-                        Map<String, dynamic>.from(_items[i]['perfume'] ?? {});
-                    return _buildCard(perfume);
-                  },
-                ),
+    );
+  }
+
+  Widget _buildTab({
+    required _PickKind kind,
+    required List<Map<String, dynamic>> items,
+    required String hint,
+    required IconData emptyIcon,
+    required String emptyTitle,
+    required String emptyBody,
+  }) {
+    if (items.isEmpty) return _buildEmptyState(emptyIcon, emptyTitle, emptyBody);
+    return ListView.separated(
+      padding: const EdgeInsets.fromLTRB(20, 14, 20, 32),
+      itemCount: items.length + 1,
+      separatorBuilder: (_, _) => const SizedBox(height: 10),
+      itemBuilder: (context, i) {
+        if (i == 0) {
+          return Padding(
+            padding: const EdgeInsets.fromLTRB(4, 0, 4, 2),
+            child: Text(
+              hint,
+              style: GoogleFonts.notoSans(
+                  fontSize: 12, color: const Color(0xFF8C8374)),
+            ),
+          );
+        }
+        return _buildCard(kind, items[i - 1]);
+      },
     );
   }
 
   // 브랜드·이름만 보여주고, 누르면 상세 화면(노트·비슷한 향수·나와의 기록·Fragrantica 링크)
-  Widget _buildCard(Map<String, dynamic> perfume) {
-    final isLuxury = perfume['tier'] == 'luxury';
+  Widget _buildCard(_PickKind kind, Map<String, dynamic> perfume) {
+    final tierMark = switch (perfume['tier']) {
+      'luxury' => '👑  ',
+      'affordable' => '🌿  ',
+      _ => '',
+    };
+    final (icon, color, tooltip) = switch (kind) {
+      _PickKind.wish => (
+          Icons.favorite,
+          const Color(0xFFB0605F),
+          '위시리스트에서 빼기'
+        ),
+      _PickKind.like => (
+          Icons.thumb_up,
+          const Color(0xFF5E7A55),
+          '좋아요 취소'
+        ),
+      _PickKind.dislike => (
+          Icons.thumb_down,
+          const Color(0xFF9A5B4F),
+          '별로예요 취소'
+        ),
+    };
     return InkWell(
       borderRadius: BorderRadius.circular(18),
-      onTap: () async {
-        await Navigator.push(
-          context,
-          MaterialPageRoute(builder: (_) => PerfumeDetailScreen(perfume: perfume)),
-        );
-        _load(); // 상세 화면에서 ♡를 해제했을 수 있음
-      },
+      onTap: () => _openDetail(perfume),
       child: Container(
         padding: const EdgeInsets.fromLTRB(18, 14, 8, 14),
         decoration: BoxDecoration(
@@ -123,7 +269,7 @@ class _WishlistScreenState extends State<WishlistScreen> {
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
                   Text(
-                    '${isLuxury ? '👑' : '🌿'}  ${(perfume['brand'] ?? '').toString().toUpperCase()}',
+                    '$tierMark${(perfume['brand'] ?? '').toString().toUpperCase()}',
                     style: GoogleFonts.cormorantGaramond(
                       fontSize: 12.5,
                       fontWeight: FontWeight.w800,
@@ -145,9 +291,9 @@ class _WishlistScreenState extends State<WishlistScreen> {
             ),
             IconButton(
               visualDensity: VisualDensity.compact,
-              icon: const Icon(Icons.favorite, size: 20, color: Color(0xFFB0605F)),
-              tooltip: '위시리스트에서 빼기',
-              onPressed: () => _remove(perfume),
+              icon: Icon(icon, size: 20, color: color),
+              tooltip: tooltip,
+              onPressed: () => _remove(kind, perfume),
             ),
             const Icon(Icons.chevron_right, color: Color(0xFFB5AC9E)),
           ],
@@ -156,18 +302,17 @@ class _WishlistScreenState extends State<WishlistScreen> {
     );
   }
 
-  Widget _buildEmptyState() {
+  Widget _buildEmptyState(IconData icon, String title, String body) {
     return Center(
       child: Padding(
         padding: const EdgeInsets.all(32),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            const Icon(Icons.favorite_border,
-                size: 46, color: Color(0xFFC9BBA4)),
+            Icon(icon, size: 46, color: const Color(0xFFC9BBA4)),
             const SizedBox(height: 14),
             Text(
-              '아직 담은 향수가 없습니다',
+              title,
               style: GoogleFonts.notoSans(
                 fontSize: 15,
                 fontWeight: FontWeight.w700,
@@ -176,7 +321,7 @@ class _WishlistScreenState extends State<WishlistScreen> {
             ),
             const SizedBox(height: 6),
             Text(
-              '추천 결과나 🔍 향수 검색에서 ♡ 위시 버튼을 눌러 사고 싶은 향수를 모아보세요.',
+              body,
               textAlign: TextAlign.center,
               style: GoogleFonts.notoSans(
                 fontSize: 12.5,
