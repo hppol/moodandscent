@@ -79,6 +79,7 @@ class _WearCalendarViewState extends State<WearCalendarView> {
   String _selected = ScentStore.dateKey(DateTime.now());
   bool _changing = false; // 기록된 날짜에서 '바꾸기'를 누른 상태
   Map<String, Map<String, dynamic>> _wear = {};
+  List<Map<String, dynamic>> _owned = []; // 내 향수 서랍
   bool _isLoading = true;
   final GlobalKey _panelKey = GlobalKey();
   bool _sideBySide = false;
@@ -91,9 +92,11 @@ class _WearCalendarViewState extends State<WearCalendarView> {
 
   Future<void> _load() async {
     final wear = await ScentStore.getWearLog();
+    final owned = await ScentStore.getOwned();
     if (mounted) {
       setState(() {
         _wear = wear;
+        _owned = owned;
         _isLoading = false;
         _changing = false;
       });
@@ -458,12 +461,47 @@ class _WearCalendarViewState extends State<WearCalendarView> {
       children: [
         Text(
           dayItems.isEmpty
-              ? '이날 받은 추천이 없어요. 향수를 검색해서 직접 기록할 수 있어요.'
+              ? '이날 받은 추천이 없어요. 내 서랍에서 고르거나 검색해서 기록할 수 있어요.'
               : '이날 받은 추천 ${dayItems.length}개 중에서 실제로 입고 뿌린 향수를 골라주세요.',
           style: GoogleFonts.notoSans(fontSize: 12, color: const Color(0xFF8C8374)),
         ),
         const SizedBox(height: 10),
         ...dayItems.map(_historyOption),
+        if (_owned.isNotEmpty) ...[
+          Padding(
+            padding: const EdgeInsets.fromLTRB(2, 4, 2, 8),
+            child: Text('내 향수 서랍에서 고르기',
+                style: GoogleFonts.notoSans(
+                    fontSize: 12.5, fontWeight: FontWeight.w700, color: const Color(0xFF3B352D))),
+          ),
+          Wrap(
+            spacing: 6,
+            runSpacing: 6,
+            children: _owned.map((perfume) {
+              return ActionChip(
+                backgroundColor: Colors.white,
+                side: const BorderSide(color: Color(0xFFE0D8CA)),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                avatar: Container(
+                  width: 10,
+                  height: 10,
+                  decoration: BoxDecoration(
+                    color: Color(accordColorValue(
+                        List<String>.from(perfume['accords'] ?? []).firstOrNull)),
+                    shape: BoxShape.circle,
+                  ),
+                ),
+                label: Text('${perfume['brand'] ?? ''} · ${perfume['name'] ?? ''}',
+                    style: GoogleFonts.notoSans(fontSize: 12, color: const Color(0xFF2B2824))),
+                onPressed: () async {
+                  await ScentStore.setWear(dateKey: _selected, perfume: perfume);
+                  _load();
+                },
+              );
+            }).toList(),
+          ),
+          const SizedBox(height: 12),
+        ],
         OutlinedButton.icon(
           onPressed: () async {
             final picked = await Navigator.push<Map<String, dynamic>>(

@@ -5,8 +5,12 @@ import '../models/curation_history.dart';
 import 'result_screen.dart';
 import '../services/scent_store.dart';
 
+// 추천 기록: AI에게 받은 추천을 날짜별로 보관 (Firestore 'history')
+// embedded=true면 앱바 없이 본문만 그림 (MY SCENT ATELIER의 '추천 기록' 탭)
 class HistoryScreen extends StatefulWidget {
-  const HistoryScreen({super.key});
+  final bool embedded;
+
+  const HistoryScreen({super.key, this.embedded = false});
 
   @override
   State<HistoryScreen> createState() => _HistoryScreenState();
@@ -48,7 +52,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
     if (mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
-          content: Text('진열장에서 향수가 정리되었습니다.'),
+          content: Text('추천 기록에서 뺐습니다.'),
           behavior: SnackBarBehavior.floating,
         ),
       );
@@ -62,11 +66,11 @@ class _HistoryScreenState extends State<HistoryScreen> {
         backgroundColor: const Color(0xFFFBF9F5),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
         title: Text(
-          '진열장 비우기',
+          '추천 기록 비우기',
           style: GoogleFonts.notoSans(fontWeight: FontWeight.w700),
         ),
         content: Text(
-          '지금까지 수집된 모든 향수 컬렉션을 진열장에서 정리하시겠습니까?',
+          '지금까지 받은 추천 기록을 모두 지우시겠습니까? 내 향수 서랍은 그대로 남습니다.',
           style: GoogleFonts.notoSans(
             fontSize: 13.5,
             color: const Color(0xFF55504A),
@@ -108,7 +112,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
       builder: (context) => AlertDialog(
         backgroundColor: const Color(0xFFFBF9F5),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
-        title: Text('진열장에서 뺄까요?',
+        title: Text('추천 기록에서 뺄까요?',
             style: GoogleFonts.notoSans(fontWeight: FontWeight.w700, fontSize: 16)),
         content: Text(
           '${item.date} · ${item.luxuryPerfume['name'] ?? ''}',
@@ -172,6 +176,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
 
   @override
   Widget build(BuildContext context) {
+    if (widget.embedded) return _buildBody();
     return Scaffold(
       backgroundColor: const Color(0xFFF7F5F0), // 고급 아틀리에 크림 베이지
       appBar: AppBar(
@@ -191,53 +196,65 @@ class _HistoryScreenState extends State<HistoryScreen> {
             color: const Color(0xFF1E1E1E),
           ),
         ),
-        actions: [
-          if (_historyItems.isNotEmpty)
-            IconButton(
-              icon: const Icon(Icons.delete_sweep_outlined, size: 22, color: Color(0xFF888075)),
-              tooltip: '진열장 전체 비우기',
-              onPressed: _clearAll,
-            ),
-        ],
       ),
-      body: _isLoading
-          ? const Center(child: CircularProgressIndicator(color: Color(0xFF8C7B65)))
-          : _historyItems.isEmpty
-              ? _buildEmptyState()
-              : Column(
-                  children: [
-                    const SizedBox(height: 4),
-                    // 보기 방식 전환 (진열장 / 목록)
-                    Container(
-                      padding: const EdgeInsets.all(3),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFECE7DE),
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          _buildViewToggleBtn(
-                            icon: Icons.shelves,
-                            label: '진열장',
-                            isSelected: _viewMode == 0,
-                            onTap: () => setState(() => _viewMode = 0),
-                          ),
-                          _buildViewToggleBtn(
-                            icon: Icons.view_agenda_outlined,
-                            label: '목록',
-                            isSelected: _viewMode == 1,
-                            onTap: () => setState(() => _viewMode = 1),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                    Expanded(
-                      child: _viewMode == 0 ? _buildShelfShowroomView() : _buildListView(),
-                    ),
-                  ],
+      body: _buildBody(),
+    );
+  }
+
+  Widget _buildBody() {
+    if (_isLoading) {
+      return const Center(child: CircularProgressIndicator(color: Color(0xFF8C7B65)));
+    }
+    if (_historyItems.isEmpty) return _buildEmptyState();
+    return Column(
+      children: [
+        const SizedBox(height: 8),
+        // 보기 방식 전환 (선반 / 목록) + 전체 비우기
+        Stack(
+          alignment: Alignment.center,
+          children: [
+            Container(
+              padding: const EdgeInsets.all(3),
+              decoration: BoxDecoration(
+                color: const Color(0xFFECE7DE),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  _buildViewToggleBtn(
+                    icon: Icons.shelves,
+                    label: '선반',
+                    isSelected: _viewMode == 0,
+                    onTap: () => setState(() => _viewMode = 0),
+                  ),
+                  _buildViewToggleBtn(
+                    icon: Icons.view_agenda_outlined,
+                    label: '목록',
+                    isSelected: _viewMode == 1,
+                    onTap: () => setState(() => _viewMode = 1),
+                  ),
+                ],
+              ),
+            ),
+            Align(
+              alignment: Alignment.centerRight,
+              child: Padding(
+                padding: const EdgeInsets.only(right: 8),
+                child: IconButton(
+                  icon: const Icon(Icons.delete_sweep_outlined, size: 22, color: Color(0xFF888075)),
+                  tooltip: '추천 기록 전체 비우기',
+                  onPressed: _clearAll,
                 ),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 10),
+        Expanded(
+          child: _viewMode == 0 ? _buildShelfShowroomView() : _buildListView(),
+        ),
+      ],
     );
   }
 
@@ -335,7 +352,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
               return Padding(
                 padding: const EdgeInsets.only(top: 4),
                 child: Text(
-                  '향수병을 누르면 그날의 추천을, 길게 누르면 진열장에서 뺄 수 있어요.',
+                  '향수병을 누르면 그날의 추천을, 길게 누르면 기록에서 뺄 수 있어요.',
                   textAlign: TextAlign.center,
                   style: GoogleFonts.notoSans(fontSize: 11, color: const Color(0xFFA69D8F)),
                 ),
@@ -609,7 +626,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
               const SizedBox(height: 10),
             ],
             Text(
-              '카드를 왼쪽으로 밀면 진열장에서 뺄 수 있어요.',
+              '카드를 왼쪽으로 밀면 기록에서 뺄 수 있어요.',
               textAlign: TextAlign.center,
               style: GoogleFonts.notoSans(fontSize: 11, color: const Color(0xFFA69D8F)),
             ),
@@ -782,7 +799,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
           ),
           const SizedBox(height: 20),
           Text(
-            '아직 진열된 향수가 없습니다',
+            '아직 받은 추천이 없습니다',
             style: GoogleFonts.notoSans(
               fontSize: 17,
               fontWeight: FontWeight.w700,
@@ -791,7 +808,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
           ),
           const SizedBox(height: 8),
           Text(
-            '매일의 OOTD와 일상을 진단받고\n나만의 니치 향수 진열장을 완성해보세요.',
+            '오늘의 OOTD와 일상으로 추천을 받으면\n여기에 날짜별로 쌓여요.',
             textAlign: TextAlign.center,
             style: GoogleFonts.notoSans(
               fontSize: 13,
@@ -812,7 +829,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
             ),
             icon: const Icon(Icons.add_photo_alternate_outlined, size: 17),
             label: Text(
-              '첫 향수 진열하러 가기',
+              '첫 추천 받으러 가기',
               style: GoogleFonts.notoSans(
                 fontWeight: FontWeight.w600,
                 fontSize: 13,

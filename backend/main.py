@@ -13,7 +13,9 @@ from transformers import BlipProcessor, BlipForConditionalGeneration
 from groq import Groq
 from diffusers import AutoPipelineForText2Image
 from pathlib import Path
-from recommender import load_db, build_vocab, recommend, search_perfumes, similar_perfumes, image_prompt, MyPoolTooSmall
+from recommender import (load_db, build_vocab, recommend, search_perfumes, similar_perfumes, image_prompt,
+                         collection_gaps, interpret_request, feedback_to_profile, weather_profile, today_pick,
+                         MyPoolTooSmall)
 import firebase_store
 import time
 import uuid
@@ -60,6 +62,7 @@ if not DB_PATH.exists():
     raise SystemExit("❌ perfumes.json이 없습니다. 먼저 `python build_db.py <데이터셋.csv>`를 실행하세요.")
 perfume_db = load_db(DB_PATH)
 perfume_vocab = build_vocab(perfume_db)
+perfume_by_id = {p["id"]: p for p in perfume_db}
 print(f"✅ 향수 DB 로드 완료! ({len(perfume_db)}개)")
 
 # ==========================================
@@ -83,6 +86,13 @@ def search(q: str = "", limit: int = 30):
     """향수 DB 검색 (앱의 향수 검색 화면). 사실 정보만 반환하고 AI는 사용하지 않음"""
     return {"results": search_perfumes(perfume_db, q, min(limit, 50))}
 
+@app.get("/perfumes/gaps")
+def gaps(ids: str = "", limit: int = 3):
+    """내 향수 서랍에 없는 향 계열과 그 계열의 대표 향수 (ids: 쉼표로 구분한 서랍 향수 id)"""
+    owned_ids = {i for i in ids.split(",") if i}
+    return {"results": collection_gaps(perfume_db, owned_ids, min(limit, 5))}
+
+
 @app.get("/perfumes/similar")
 def similar(id: str, limit: int = 5):
     """향수 상세 화면의 '비슷한 향수' (노트·어코드 유사도 계산, AI 없음)"""
@@ -90,7 +100,7 @@ def similar(id: str, limit: int = 5):
 
 
 _executor = ThreadPoolExecutor(max_workers=4)
-_weather_cache = {"at": 0.0, "value": None}
+_weather_cache = {"at": 0.0, "value": None, "temp": 18, "rainy": False}
 
 
 def get_weather() -> tuple[str, str]:
@@ -110,7 +120,8 @@ def get_weather() -> tuple[str, str]:
             cond = "맑음" if code == 0 else "구름 조금" if code in [1, 2, 3] else "비/흐림"
             weather_text = f"현재 목포 기온 {temp_int}℃, 날씨 {cond}"
             weather_badge = f"MOKPO {temp_int}°C · {cond}"
-            _weather_cache.update(at=time.time(), value=(weather_text, weather_badge))
+            _weather_cache.update(at=time.time(), value=(weather_text, weather_badge),
+                                  temp=temp_int, rainy=cond == "비/흐림")
     except Exception as e:
         print(f"Weather API note: {e}")
     return weather_text, weather_badge
@@ -118,12 +129,13 @@ def get_weather() -> tuple[str, str]:
 
 def curate(image_bytes: bytes | None, mood_text: str, scope: str = "all") -> dict:
     """추천 전체 과정. image_bytes가 없으면 빠른 추천(사진 인식 생략),
-    scope='mine'이면 내 향수(위시리스트·좋아요·착용 기록) 안에서만 추천"""
+    scope='mine'이면 내 향수 서랍(실제로 가진 향수) 안에서만 추천"""
     started = time.perf_counter()
     # 날씨·피드백·내 향수 목록은 사진 인식/AI 해석과 동시에 가져옴
     weather_future = _executor.submit(get_weather)
     feedback_future = _executor.submit(firebase_store.fetch_feedback)  # 앱에서 남긴 👍/👎 반영
     pool_future = _executor.submit(firebase_store.fetch_my_perfume_ids) if scope == "mine" else None
+    worn_future = _executor.submit(firebase_store.fetch_last_worn) if scope == "mine" else None
 
     # 1. BLIP: 사진에서 착장 설명 추출 (빠른 추천이면 생략)
     t = time.perf_counter()
@@ -139,7 +151,7 @@ def curate(image_bytes: bytes | None, mood_text: str, scope: str = "all") -> dic
 
     # 2. DB 기반 추천: AI는 해석/선택/문구만, 향수 정보는 perfumes.json에서
     result = recommend(client, perfume_db, perfume_vocab, image_caption, mood_text, weather_text,
-                       feedback_future, pool_ids=pool_future)
+                       feedback_future, pool_ids=pool_future, last_worn=worn_future)
     copy = result["copy"]
     # 향수병 없이 노트 재료만 그린 과슈 일러스트 (recommender.image_prompt)
     raw_sd_prompt = image_prompt(copy, result["luxury"])
@@ -188,10 +200,13 @@ def curate(image_bytes: bytes | None, mood_text: str, scope: str = "all") -> dic
 @app.post("/analyze")
 async def analyze_mood(
     image: UploadFile = File(...),
-    mood_text: str = Form(...)
+    mood_text: str = Form(...),
+    scope: str = Form("all")  # all: 전체 DB / mine: 내 향수 서랍 안에서
 ):
     try:
-        return curate(await image.read(), mood_text)
+        return curate(await image.read(), mood_text, "mine" if scope == "mine" else "all")
+    except MyPoolTooSmall as e:
+        return {"status": "error", "message": str(e)}
     except Exception as e:
         import traceback
         traceback.print_exc()
@@ -201,13 +216,51 @@ async def analyze_mood(
 @app.post("/quick")
 async def quick_recommend(
     mood_text: str = Form(...),
-    scope: str = Form("all")  # all: 전체 DB / mine: 내 향수(위시·좋아요·착용) 안에서
+    scope: str = Form("all")  # all: 전체 DB / mine: 내 향수 서랍 안에서
 ):
     """⚡ 빠른 추천: 사진 없이 글 + 날씨만으로 추천"""
     try:
         return curate(None, mood_text, "mine" if scope == "mine" else "all")
     except MyPoolTooSmall as e:
         return {"status": "error", "message": str(e)}
+    except Exception as e:
+        import traceback
+        traceback.print_exc()
+        return {"status": "error", "message": str(e)}
+
+
+@app.post("/drawer/today")
+async def drawer_today(mood_text: str = Form("")):
+    """'오늘 뭐 뿌릴까?': 내 향수 서랍에서 오늘 뿌릴 향수 2개를 가볍게 고름 (문구·이미지 생성 없음)
+    - 글이 없으면 오늘 기온·날씨 규칙만으로 (AI 없음)
+    - 글이 있으면 AI가 글을 향 계열로 해석한 뒤 서랍 안에서 계산
+    - 최근에 뿌린 향수는 뒤로, 오래 안 뿌린 향수는 앞으로 (로테이션)"""
+    try:
+        # 날씨와 Firestore 조회 3건을 동시에 진행
+        weather_future = _executor.submit(get_weather)
+        owned_future = _executor.submit(firebase_store.fetch_my_perfume_ids)
+        feedback_future = _executor.submit(firebase_store.fetch_feedback)
+        worn_future = _executor.submit(firebase_store.fetch_last_worn)
+        weather_text, weather_badge = weather_future.result()
+        owned_ids = owned_future.result()
+        if not owned_ids:
+            return {"status": "error", "message": "서랍이 비어 있어요. 가지고 있는 향수를 먼저 넣어주세요."}
+        if mood_text.strip():
+            profile = interpret_request(client, perfume_vocab, "(no outfit photo provided)", mood_text, weather_text)
+            basis = "mood"
+        else:
+            profile = weather_profile(_weather_cache["temp"], _weather_cache["rainy"])
+            basis = "weather"
+        profile.update(feedback_to_profile(feedback_future.result(), perfume_by_id))
+        picks = today_pick(perfume_db, owned_ids, profile, worn_future.result())
+        return {
+            "status": "success",
+            "basis": basis,
+            "weather_badge": weather_badge,
+            "summary": profile.get("summary_kr", ""),
+            "wanted_accords": profile["accords"],
+            "picks": picks,
+        }
     except Exception as e:
         import traceback
         traceback.print_exc()

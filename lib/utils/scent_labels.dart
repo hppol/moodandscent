@@ -73,3 +73,22 @@ const Map<String, String> _noteKr = {
 String accordLabel(String accord) => _accordKr[accord] ?? accord;
 
 String noteLabel(String note) => _noteKr[note.toLowerCase()] ?? note;
+
+// 향 계열별 대표 색 (내 향수 서랍의 향수병 색). 없는 계열은 중립 베이지
+const Map<String, int> _accordColor = {
+  'woody': 0xFF8B6B4A, 'citrus': 0xFFE3B93C, 'sweet': 0xFFD98BA5, 'powdery': 0xFFCDB7D6,
+  'aromatic': 0xFF7FA08C, 'warm spicy': 0xFFB5623E, 'fresh spicy': 0xFF9DB36A,
+  'soft spicy': 0xFFC79A6B, 'fruity': 0xFFE58B6B, 'vanilla': 0xFFE6CFA0, 'amber': 0xFFC98A3A,
+  'musky': 0xFFD9CFC6, 'floral': 0xFFE7A6B8, 'white floral': 0xFFEDE6D6, 'yellow floral': 0xFFE9CF6E,
+  'green': 0xFF7DAA6A, 'fresh': 0xFF9CCFD0, 'rose': 0xFFD4728A, 'leather': 0xFF6B4A3A,
+  'patchouli': 0xFF7A6A4F, 'iris': 0xFFA9A3D0, 'earthy': 0xFF8A7A5E, 'balsamic': 0xFF9C6B4E,
+  'aquatic': 0xFF6FB3D2, 'marine': 0xFF5D9DBF, 'ozonic': 0xFFBFDDE8, 'lavender': 0xFF9C8FCB,
+  'tobacco': 0xFF7B5A3C, 'oud': 0xFF5A4030, 'smoky': 0xFF7D7773, 'animalic': 0xFF8C6E5A,
+  'violet': 0xFF8E79B8, 'tuberose': 0xFFF0DCE0, 'honey': 0xFFDDAA3B, 'coffee': 0xFF6B4B36,
+  'cherry': 0xFFB43C4E, 'coconut': 0xFFEDE3D0, 'almond': 0xFFDCC7A6, 'mossy': 0xFF6E8660,
+  'herbal': 0xFF86A86F, 'tropical': 0xFFEFA24B, 'cinnamon': 0xFFA9643A, 'caramel': 0xFFC98B4B,
+  'chocolate': 0xFF5E3D2E, 'cacao': 0xFF6A4632, 'rum': 0xFF9A5B33, 'nutty': 0xFFB08C62,
+  'aldehydic': 0xFFE4E0DA, 'lactonic': 0xFFF1E6D4, 'conifer': 0xFF4F7A5E, 'soapy': 0xFFD6E6EC,
+};
+
+int accordColorValue(String? accord) => _accordColor[accord] ?? 0xFFCDBFA8;

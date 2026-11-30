@@ -1,6 +1,6 @@
 rules_version = '2';
 
-// 앱에서 쓰는 4개 컬렉션만 열고, 그 외 컬렉션은 모두 차단합니다.
+// 앱에서 쓰는 컬렉션만 열고, 그 외 컬렉션은 모두 차단합니다.
 service cloud.firestore {
   match /databases/{database}/documents {
 
@@ -23,6 +23,13 @@ service cloud.firestore {
 
     // 위시리스트 (문서 id = 향수 id)
     match /wishlist/{perfumeId} {
+      allow read, delete: if true;
+      allow create, update: if request.resource.data.perfumeId == perfumeId
+                            && request.resource.data.perfume is map;
+    }
+
+    // 내 향수 서랍: 실제로 가진 향수 (문서 id = 향수 id)
+    match /owned/{perfumeId} {
       allow read, delete: if true;
       allow create, update: if request.resource.data.perfumeId == perfumeId
                             && request.resource.data.perfume is map;

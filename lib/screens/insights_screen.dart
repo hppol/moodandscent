@@ -27,6 +27,7 @@ class _InsightsScreenState extends State<InsightsScreen> {
   List<Map<String, dynamic>> _wishlist = [];
   List<Map<String, dynamic>> _logs = [];
   Map<String, Map<String, dynamic>> _wear = {};
+  List<Map<String, dynamic>> _owned = []; // 내 향수 서랍
 
   @override
   void initState() {
@@ -41,6 +42,7 @@ class _InsightsScreenState extends State<InsightsScreen> {
       ScentStore.getWishlist(),
       ScentStore.getLogs(),
       ScentStore.getWearLog(),
+      ScentStore.getOwned(),
     ]);
     if (!mounted) return;
     setState(() {
@@ -49,6 +51,7 @@ class _InsightsScreenState extends State<InsightsScreen> {
       _wishlist = results[2] as List<Map<String, dynamic>>;
       _logs = results[3] as List<Map<String, dynamic>>;
       _wear = results[4] as Map<String, Map<String, dynamic>>;
+      _owned = results[5] as List<Map<String, dynamic>>;
       _isLoading = false;
     });
   }
@@ -98,7 +101,7 @@ class _InsightsScreenState extends State<InsightsScreen> {
   // [1] 취향 리포트
   // =====================================================================
   Widget _buildTasteReport() {
-    // 각 향수의 상위 3개 어코드에 점수: 추천받음(1) · 위시(1.5) · 👍(2) · 실제로 뿌림(3, 가장 강한 신호)
+    // 각 향수의 상위 3개 어코드에 점수: 추천받음(1) · 위시(1.5) · 👍(2) · 보유(3) · 실제로 뿌림(3)
     // 👎한 향수의 어코드는 2점씩 빼고, 0점 이하가 된 계열은 목록에서 제외
     final scores = <String, double>{};
     final brands = <String, int>{};
@@ -119,6 +122,12 @@ class _InsightsScreenState extends State<InsightsScreen> {
     }
     for (final w in _wear.values) {
       final p = Map<String, dynamic>.from(w['perfume'] ?? {});
+      for (final a in List<String>.from(p['accords'] ?? []).take(3)) {
+        scores[a] = (scores[a] ?? 0) + 3;
+      }
+    }
+    // 실제로 사서 가지고 있는 향수: 착용과 같은 가장 강한 신호
+    for (final p in _owned) {
       for (final a in List<String>.from(p['accords'] ?? []).take(3)) {
         scores[a] = (scores[a] ?? 0) + 3;
       }
@@ -154,18 +163,26 @@ class _InsightsScreenState extends State<InsightsScreen> {
         children: [
           Row(
             children: [
-              _statTile('진열된 추천', '${_history.length}회'),
+              _statTile('추천 기록', '${_history.length}회'),
+              const SizedBox(width: 8),
+              _statTile('보유 향수', '${_owned.length}병'),
               const SizedBox(width: 8),
               _statTile('착용 기록', '${_wear.length}일'),
-              const SizedBox(width: 8),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
               _statTile('좋아요', '${likes.length}개'),
+              const SizedBox(width: 8),
+              _statTile('별로예요', '${dislikes.length}개'),
               const SizedBox(width: 8),
               _statTile('위시', '${_wishlist.length}개'),
             ],
           ),
           const SizedBox(height: 24),
           _sectionTitle('나의 향 계열 TOP 8',
-              '추천(1점) · 위시(1.5점) · 👍(2점) · 실제 착용(3점)을 더하고, 👎한 향수의 계열은 2점씩 뺐어요.'),
+              '추천(1점) · 위시(1.5점) · 👍(2점) · 보유(3점) · 실제 착용(3점)을 더하고, 👎한 향수의 계열은 2점씩 뺐어요.'),
           const SizedBox(height: 14),
           if (topAccords.isEmpty)
             _emptyHint('추천을 받거나 👍를 누르면 취향 리포트가 채워져요.')
@@ -352,7 +369,7 @@ class _InsightsScreenState extends State<InsightsScreen> {
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(
-                    'AI는 향수 DB(1,000개)에서 추린 후보 25개 중에서만 고를 수 있어요. '
+                    'AI는 향수 DB(약 1.5만 개)에서 추린 후보 25개 중에서만 고를 수 있어요. '
                     '후보 밖의 답을 하면 다시 묻고, 그래도 틀리면 1순위 후보로 대체돼요. '
                     '향수명·노트는 항상 DB 값을 그대로 보여줘요.',
                     style: GoogleFonts.notoSans(

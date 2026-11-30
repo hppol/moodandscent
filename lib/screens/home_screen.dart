@@ -6,7 +6,8 @@ import 'package:image_picker/image_picker.dart';
 import 'package:http/http.dart' as http;
 import '../config.dart';
 import '../models/curation_history.dart';
-import 'history_screen.dart';
+import '../services/scent_store.dart';
+import 'atelier_screen.dart';
 import 'insights_screen.dart';
 import 'result_screen.dart';
 import 'search_screen.dart';
@@ -26,6 +27,31 @@ class _HomeScreenState extends State<HomeScreen> {
   Uint8List? _selectedImageBytes;
   String? _selectedImageName;
   final ImagePicker _picker = ImagePicker();
+  // 추천 범위: 'all' 전체 향수 DB / 'mine' 내 향수 서랍(실제로 가진 향수) 안에서
+  String _scope = 'all';
+  int _ownedCount = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _refreshOwned();
+  }
+
+  // 서랍 향수 수 확인 (2개 미만이면 '내 서랍에서'를 쓸 수 없음)
+  Future<void> _refreshOwned() async {
+    final ids = await ScentStore.getOwnedIds();
+    if (!mounted) return;
+    setState(() {
+      _ownedCount = ids.length;
+      if (_ownedCount < 2) _scope = 'all';
+    });
+  }
+
+  // 다른 화면에 다녀오면 서랍이 바뀌었을 수 있으니 다시 확인
+  Future<void> _open(Widget screen) async {
+    await Navigator.push(context, MaterialPageRoute(builder: (context) => screen));
+    _refreshOwned();
+  }
 
   Future<void> _pickImage() async {
     final XFile? image = await _picker.pickImage(source: ImageSource.gallery);
@@ -46,8 +72,9 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   /// quick=false: 사진 + 글로 추천(/analyze), quick=true: 사진 없이 글만으로 추천(/quick)
-  /// scope='mine': 내 향수(위시리스트·좋아요·착용 기록) 안에서만 추천
-  Future<void> _requestCuration({bool quick = false, String scope = 'all'}) async {
+  /// 추천 범위(_scope)는 두 방식 모두에 적용됨
+  Future<void> _requestCuration({bool quick = false}) async {
+    final scope = _scope;
     if (!quick && _selectedImageBytes == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
@@ -78,9 +105,8 @@ class _HomeScreenState extends State<HomeScreen> {
         Uri.parse('$kApiBaseUrl/${quick ? 'quick' : 'analyze'}'),
       );
 
-      if (quick) {
-        request.fields['scope'] = scope;
-      } else {
+      request.fields['scope'] = scope;
+      if (!quick) {
         request.files.add(http.MultipartFile.fromBytes(
           'image',
           _selectedImageBytes!,
@@ -132,7 +158,7 @@ class _HomeScreenState extends State<HomeScreen> {
           if (!saved && mounted) {
             ScaffoldMessenger.of(context).showSnackBar(
               const SnackBar(
-                content: Text('진열장 저장에 실패했습니다. 인터넷 연결을 확인해 주세요.'),
+                content: Text('추천 기록 저장에 실패했습니다. 인터넷 연결을 확인해 주세요.'),
                 behavior: SnackBarBehavior.floating,
               ),
             );
@@ -168,6 +194,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 _selectedImageName = null;
                 _textController.clear();
               });
+              _refreshOwned();
             }
           }
         } else {
@@ -205,10 +232,7 @@ class _HomeScreenState extends State<HomeScreen> {
           icon: const Icon(Icons.insights, color: Color(0xFF222222), size: 23),
           tooltip: '취향 리포트 · AI 검증 로그',
           onPressed: () {
-            Navigator.push(
-              context,
-              MaterialPageRoute(builder: (context) => const InsightsScreen()),
-            );
+            _open(const InsightsScreen());
           },
         ),
         actions: [
@@ -217,10 +241,7 @@ class _HomeScreenState extends State<HomeScreen> {
                 color: Color(0xFF222222), size: 22),
             tooltip: '착용 캘린더',
             onPressed: () {
-              Navigator.push(
-                context,
-                MaterialPageRoute(builder: (context) => const WearCalendarScreen()),
-              );
+              _open(const WearCalendarScreen());
             },
           ),
           IconButton(
@@ -228,20 +249,14 @@ class _HomeScreenState extends State<HomeScreen> {
                 color: Color(0xFF222222), size: 22),
             tooltip: 'MY PICKS (위시 · 좋아요 · 별로예요)',
             onPressed: () {
-              Navigator.push(
-                context,
-                MaterialPageRoute(builder: (context) => const WishlistScreen()),
-              );
+              _open(const WishlistScreen());
             },
           ),
           IconButton(
             icon: const Icon(Icons.shelves, color: Color(0xFF222222), size: 23),
-            tooltip: '내 향수 서랍',
+            tooltip: '내 향수 서랍 · 추천 기록',
             onPressed: () {
-              Navigator.push(
-                context,
-                MaterialPageRoute(builder: (context) => const HistoryScreen()),
-              );
+              _open(const AtelierScreen());
             },
           ),
           const SizedBox(width: 8),
@@ -305,10 +320,7 @@ class _HomeScreenState extends State<HomeScreen> {
               // 향수 검색 (검색창 모양 버튼 → 검색 화면)
               InkWell(
                 borderRadius: BorderRadius.circular(24),
-                onTap: () => Navigator.push(
-                  context,
-                  MaterialPageRoute(builder: (context) => const SearchScreen()),
-                ),
+                onTap: () => _open(const SearchScreen()),
                 child: Container(
                   padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
                   decoration: BoxDecoration(
@@ -567,6 +579,9 @@ class _HomeScreenState extends State<HomeScreen> {
 
               const SizedBox(height: 32),
 
+              _buildScopeSelector(),
+              const SizedBox(height: 14),
+
               // -------------------------------------------------------------
               // 3. 큐레이션 실행 버튼
               // -------------------------------------------------------------
@@ -629,7 +644,7 @@ class _HomeScreenState extends State<HomeScreen> {
 
               // 사진 없이 글과 날씨만으로 추천
               OutlinedButton.icon(
-                onPressed: _isLoading ? null : _showQuickSheet,
+                onPressed: _isLoading ? null : () => _requestCuration(quick: true),
                 style: OutlinedButton.styleFrom(
                   foregroundColor: const Color(0xFF3B352D),
                   backgroundColor: Colors.white,
@@ -655,84 +670,96 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  // 사진 없이 추천 범위 선택: 전체 DB / 내 향수 안에서
-  void _showQuickSheet() {
-    if (_textController.text.trim().isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('사진 없이 추천받을 때도 오늘의 일정이나 원하는 분위기를 한 줄 적어주세요.'),
-          behavior: SnackBarBehavior.floating,
-        ),
-      );
-      return;
-    }
-    Widget option(IconData icon, String title, String desc, String scope) {
-      return InkWell(
-        borderRadius: BorderRadius.circular(16),
-        onTap: () {
-          Navigator.pop(context);
-          _requestCuration(quick: true, scope: scope);
-        },
-        child: Container(
-          padding: const EdgeInsets.all(16),
-          decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(16),
-            border: Border.all(color: const Color(0xFFE6E0D4)),
-          ),
-          child: Row(
-            children: [
-              Icon(icon, color: const Color(0xFF8C7B65)),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(title,
-                        style: GoogleFonts.notoSans(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w700,
-                            color: const Color(0xFF1F1F1F))),
-                    const SizedBox(height: 2),
-                    Text(desc,
-                        style: GoogleFonts.notoSans(
-                            fontSize: 12, color: const Color(0xFF8C8374))),
-                  ],
+  // 추천 범위 선택: 전체 향수 DB / 내 향수 서랍. 사진 추천과 사진 없이 추천 모두에 적용
+  Widget _buildScopeSelector() {
+    final canUseMine = _ownedCount >= 2;
+
+    Widget segment(String value, IconData icon, String label, {bool enabled = true}) {
+      final selected = _scope == value;
+      return Expanded(
+        child: GestureDetector(
+          onTap: !enabled || _isLoading ? null : () => setState(() => _scope = value),
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 180),
+            padding: const EdgeInsets.symmetric(vertical: 10),
+            decoration: BoxDecoration(
+              color: selected ? Colors.white : Colors.transparent,
+              borderRadius: BorderRadius.circular(11),
+              boxShadow: selected
+                  ? [
+                      BoxShadow(
+                        color: Colors.black.withOpacity(0.06),
+                        blurRadius: 6,
+                        offset: const Offset(0, 2),
+                      ),
+                    ]
+                  : null,
+            ),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                Icon(icon,
+                    size: 16,
+                    color: !enabled
+                        ? const Color(0xFFBDB5A8)
+                        : selected
+                            ? const Color(0xFF1E1E1E)
+                            : const Color(0xFF756F64)),
+                const SizedBox(width: 6),
+                Text(
+                  label,
+                  style: GoogleFonts.notoSans(
+                    fontSize: 13,
+                    fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                    color: !enabled
+                        ? const Color(0xFFBDB5A8)
+                        : selected
+                            ? const Color(0xFF1E1E1E)
+                            : const Color(0xFF756F64),
+                  ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       );
     }
 
-    showModalBottomSheet(
-      context: context,
-      backgroundColor: const Color(0xFFF9F8F6),
-      shape: const RoundedRectangleBorder(
-          borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
-      builder: (context) => Padding(
-        padding: const EdgeInsets.fromLTRB(20, 20, 20, 28),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Text('사진 없이 추천받기',
-                style: GoogleFonts.notoSans(
-                    fontSize: 17, fontWeight: FontWeight.w800)),
-            const SizedBox(height: 4),
-            Text('사진 없이 오늘의 글과 날씨만으로 추천해요.',
-                style: GoogleFonts.notoSans(
-                    fontSize: 12.5, color: const Color(0xFF8C8374))),
-            const SizedBox(height: 16),
-            option(Icons.travel_explore, '전체 향수 DB에서',
-                '1,000개 중에서 니치 픽 + 가성비 대안 추천', 'all'),
-            const SizedBox(height: 10),
-            option(Icons.inventory_2_outlined, '내 향수 안에서',
-                '위시리스트·좋아요·착용 기록 향수 중 오늘 뿌릴 향수 고르기', 'mine'),
-          ],
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          '추천 범위',
+          style: GoogleFonts.notoSans(
+            fontSize: 13,
+            fontWeight: FontWeight.w700,
+            color: const Color(0xFF2B2824),
+          ),
         ),
-      ),
+        const SizedBox(height: 8),
+        Container(
+          padding: const EdgeInsets.all(4),
+          decoration: BoxDecoration(
+            color: const Color(0xFFECE7DE),
+            borderRadius: BorderRadius.circular(14),
+          ),
+          child: Row(
+            children: [
+              segment('all', Icons.travel_explore, '전체 향수'),
+              segment('mine', Icons.inventory_2_outlined, '내 서랍에서', enabled: canUseMine),
+            ],
+          ),
+        ),
+        const SizedBox(height: 7),
+        Text(
+          !canUseMine
+              ? '내 향수 서랍에 향수를 2개 이상 넣으면 "내 서랍에서"를 쓸 수 있어요. (지금 $_ownedCount개)'
+              : _scope == 'mine'
+                  ? '가지고 있는 향수 $_ownedCount개 중에서 골라요. 최근에 뿌린 향수는 뒤로 미뤄요.'
+                  : '약 1.5만 개 중에서 니치 픽과 가성비 대안을 추천해요.',
+          style: GoogleFonts.notoSans(fontSize: 11.5, color: const Color(0xFF8C8374)),
+        ),
+      ],
     );
   }
 }

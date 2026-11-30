@@ -27,6 +27,7 @@ class _PerfumeDetailScreenState extends State<PerfumeDetailScreen> {
   bool _similarLoading = true;
   List<String> _recommendedDates = [];
   List<String> _wornDates = [];
+  Set<String> _ownedIds = {}; // 내 향수 서랍에 있는 향수 id
 
   Map<String, dynamic> get p => widget.perfume;
   String get _id => p['id'] as String? ?? '';
@@ -57,11 +58,13 @@ class _PerfumeDetailScreenState extends State<PerfumeDetailScreen> {
 
   // 진열장(추천받은 날)과 착용 캘린더(실제로 뿌린 날)에서 이 향수 찾기
   Future<void> _loadMyRecords() async {
-    final results = await Future.wait([CurationHistoryItem.getHistory(), ScentStore.getWearLog()]);
+    final results = await Future.wait(
+        [CurationHistoryItem.getHistory(), ScentStore.getWearLog(), ScentStore.getOwnedIds()]);
     final history = results[0] as List<CurationHistoryItem>;
     final wear = results[1] as Map<String, Map<String, dynamic>>;
     if (!mounted) return;
     setState(() {
+      _ownedIds = results[2] as Set<String>;
       _recommendedDates = history
           .where((h) => h.luxuryPerfume['id'] == _id || h.affordablePerfume['id'] == _id)
           .map((h) => h.date)
@@ -201,6 +204,10 @@ class _PerfumeDetailScreenState extends State<PerfumeDetailScreen> {
                     Text('${s['brand']} · ${s['name']}',
                         style: GoogleFonts.notoSans(
                             fontSize: 13, fontWeight: FontWeight.w700, color: const Color(0xFF2B2824))),
+                    if (_ownedIds.contains(s['id']))
+                      Text('🧴 내 서랍에 있는 향수',
+                          style: GoogleFonts.notoSans(
+                              fontSize: 11, fontWeight: FontWeight.w700, color: const Color(0xFF8C7B65))),
                     const SizedBox(height: 2),
                     Text(s['match_reason'] ?? '',
                         style: GoogleFonts.notoSans(fontSize: 11.5, color: const Color(0xFF6B7A62))),

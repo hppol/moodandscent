@@ -58,6 +58,9 @@ class _ResultScreenState extends State<ResultScreen> {
   // 향수별 피드백(1/-1/0)과 위시리스트 여부 (index 0: 럭셔리, 1: 가성비)
   final Map<int, int> _votes = {0: 0, 1: 0};
   final Map<int, bool> _wished = {0: false, 1: false};
+  // 내 향수 서랍에 있는지 (실제로 가진 향수)
+  final Map<int, bool> _owned = {0: false, 1: false};
+  final Map<int, bool> _ownedBefore = {0: false, 1: false};
   // 화면을 열었을 때 이미 눌려 있던 상태 (다른 진열장 기록에서 같은 향수에 누른 경우 안내용)
   final Map<int, bool> _wishedBefore = {0: false, 1: false};
   final Map<int, int> _voteBefore = {0: 0, 1: 0};
@@ -73,10 +76,13 @@ class _ResultScreenState extends State<ResultScreen> {
       final id = entry.value['id'] as String? ?? '';
       final vote = await ScentStore.getVote(id);
       final wished = await ScentStore.isWished(id);
+      final owned = await ScentStore.isOwned(id);
       if (!mounted) return;
       setState(() {
         _votes[entry.key] = vote;
         _wished[entry.key] = wished;
+        _owned[entry.key] = owned;
+        _ownedBefore[entry.key] = owned;
         _voteBefore[entry.key] = vote;
         _wishedBefore[entry.key] = wished;
       });
@@ -116,6 +122,29 @@ class _ResultScreenState extends State<ResultScreen> {
             : newValue
                 ? '♡ 위시리스트에 담았습니다.'
                 : '위시리스트에서 뺐습니다.'),
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
+  }
+
+  // 내 향수 서랍에 넣기/빼기 (넣으면 위시리스트에서는 자동으로 빠짐)
+  Future<void> _toggleOwned() async {
+    final index = _selectedPerfumeIndex;
+    final newValue = !(_owned[index] ?? false);
+    setState(() => _owned[index] = newValue);
+    final ok = await ScentStore.setOwned(_currentPerfume, newValue);
+    if (ok && newValue && (_wished[index] ?? false)) {
+      await ScentStore.setWished(_currentPerfume, false);
+      if (mounted) setState(() => _wished[index] = false);
+    }
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(!ok
+            ? '서랍 저장에 실패했습니다.'
+            : newValue
+                ? '🧴 내 향수 서랍에 넣었어요.'
+                : '서랍에서 뺐어요.'),
         behavior: SnackBarBehavior.floating,
       ),
     );
@@ -162,11 +191,12 @@ class _ResultScreenState extends State<ResultScreen> {
     );
   }
 
-  // 좋아요 / 별로예요 / 위시리스트 버튼 줄 (DB 향수 id가 있는 결과에만 표시)
+  // 좋아요 / 별로예요 / 위시 / 보유 버튼 줄 (DB 향수 id가 있는 결과에만 표시)
   Widget _buildReactionRow() {
     final index = _selectedPerfumeIndex;
     final vote = _votes[index] ?? 0;
     final notices = [
+      if (_ownedBefore[index] == true && _owned[index] == true) '🧴 이미 서랍에 있는 향수예요',
       if (_wishedBefore[index] == true && _wished[index] == true) '♡ 이미 위시리스트에 담긴 향수예요',
       if (_voteBefore[index] != 0 && _voteBefore[index] == vote)
         vote == 1 ? '👍 전에 좋아요를 누른 향수예요' : '👎 전에 별로예요를 누른 향수예요',
@@ -197,7 +227,7 @@ class _ResultScreenState extends State<ResultScreen> {
           activeColor: const Color(0xFF5E7A55),
           onTap: () => _toggleVote(1),
         ),
-        const SizedBox(width: 8),
+        const SizedBox(width: 6),
         _buildReactionButton(
           icon: vote == -1 ? Icons.thumb_down : Icons.thumb_down_outlined,
           label: '별로예요',
@@ -205,13 +235,21 @@ class _ResultScreenState extends State<ResultScreen> {
           activeColor: const Color(0xFF9A5B4F),
           onTap: () => _toggleVote(-1),
         ),
-        const SizedBox(width: 8),
+        const SizedBox(width: 6),
         _buildReactionButton(
           icon: (_wished[index] ?? false) ? Icons.favorite : Icons.favorite_border,
           label: '위시',
           active: _wished[index] ?? false,
           activeColor: const Color(0xFFB0605F),
           onTap: _toggleWish,
+        ),
+        const SizedBox(width: 6),
+        _buildReactionButton(
+          icon: (_owned[index] ?? false) ? Icons.inventory_2 : Icons.inventory_2_outlined,
+          label: '보유',
+          active: _owned[index] ?? false,
+          activeColor: const Color(0xFF8C7B65),
+          onTap: _toggleOwned,
         ),
       ],
     );

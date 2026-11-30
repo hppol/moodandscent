@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 // Firestore 컬렉션 관리 (진열장 외 기능)
 // - feedback: 향수별 👍(1) / 👎(-1). 서버가 다음 추천에 반영
 // - wishlist: 사고 싶은 향수 모음
+// - owned: 내 향수 서랍 (실제로 가진 향수). '내 서랍 안에서' 추천의 후보가 됨
 // - recommendation_logs: 서버가 남기는 AI 검증 로그 (앱은 읽기만)
 // ==========================================
 class ScentStore {
@@ -107,6 +108,59 @@ class ScentStore {
       return [];
     }
   }
+
+  // ---------------- 내 향수 서랍 (실제로 가진 향수) ----------------
+  // 문서 id = 향수 id (향수 하나당 한 번)
+  static Future<bool> isOwned(String perfumeId) async {
+    if (perfumeId.isEmpty) return false;
+    try {
+      final doc = await _db.collection('owned').doc(perfumeId).get();
+      return doc.exists;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  static Future<bool> setOwned(Map<String, dynamic> perfume, bool owned) async {
+    final id = perfume['id'] as String? ?? '';
+    if (id.isEmpty) return false;
+    try {
+      final ref = _db.collection('owned').doc(id);
+      if (owned) {
+        await ref.set({
+          'perfumeId': id,
+          'perfume': factSnapshot(perfume),
+          'addedAt': FieldValue.serverTimestamp(),
+        });
+      } else {
+        await ref.delete();
+      }
+      return true;
+    } catch (e) {
+      debugPrint('서랍 저장 실패: $e');
+      return false;
+    }
+  }
+
+  /// 서랍의 향수 목록 (최근에 넣은 순)
+  static Future<List<Map<String, dynamic>>> getOwned() async {
+    try {
+      final snapshot = await _db
+          .collection('owned')
+          .orderBy('addedAt', descending: true)
+          .get();
+      return snapshot.docs
+          .map((d) => Map<String, dynamic>.from(d.data()['perfume'] ?? {}))
+          .where((p) => (p['id'] ?? '').toString().isNotEmpty)
+          .toList();
+    } catch (e) {
+      debugPrint('서랍 불러오기 실패: $e');
+      return [];
+    }
+  }
+
+  static Future<Set<String>> getOwnedIds() async =>
+      (await getOwned()).map((p) => p['id'] as String).toSet();
 
   // ---------------- 착용 캘린더 ----------------
   // 문서 id = 'yyyy-MM-dd' (하루에 하나, 다시 고르면 덮어씀)

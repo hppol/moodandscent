@@ -14,6 +14,7 @@ import math
 import random
 import time
 from collections import Counter
+from datetime import date
 from pathlib import Path
 
 # 단순한 작업(취향 해석, 후보 중 선택)은 빠른 모델, 감성 문구는 품질 좋은 모델.
@@ -25,6 +26,7 @@ FAST_TIMEOUT = 6.0     # 초
 WRITER_TIMEOUT = 7.0   # 초
 # Groq 무료 요금제는 모델마다 분당 토큰 한도가 따로 있으므로, 한도·지연 시 다른 모델로 넘김
 LUXURY_CANDIDATES = 25
+OWNED_CANDIDATES = 8   # 서랍 추천: 상황 점수 + 로테이션 보정 상위 8개 중에서 AI가 선택
 ACCORD_WEIGHTS = [1.0, 0.9, 0.8, 0.7, 0.6]  # mainaccord1이 가장 지배적인 향
 
 
@@ -358,9 +360,77 @@ class MyPoolTooSmall(Exception):
     pass
 
 
+# ==========================================
+# 서랍 추천 로테이션: 매일 같은 향수가 나오지 않도록 최근 착용 여부로 점수 보정
+# ==========================================
+def rotation(last_worn: dict[str, str], perfume_id: str, today: date) -> tuple[float, int | None]:
+    """(점수 보정, 마지막으로 뿌린 뒤 지난 일수 / 기록이 없으면 None)"""
+    last = last_worn.get(perfume_id)
+    if not last:
+        return 0.6, None            # 아직 안 뿌린 향수: 가산점
+    days = (today - date.fromisoformat(last)).days
+    if days <= 1:
+        return -2.5, days           # 어제·오늘 뿌림: 크게 뒤로
+    if days <= 6:
+        return -0.8, days           # 이번 주에 뿌림: 조금 뒤로
+    if days >= 14:
+        return 0.6, days            # 2주 넘게 안 뿌림: 가산점
+    return 0.0, days
+
+
+def rank_owned(db: list[dict], owned_ids: set[str], profile: dict, last_worn: dict[str, str]) -> list[tuple]:
+    """서랍 향수를 (상황 점수 + 로테이션 보정) 순으로 정렬. 어제·오늘 뿌린 향수는 맨 뒤로 보냄.
+    반환: [(향수, 마지막 착용 뒤 일수)]"""
+    today = date.today()
+    scored = []
+    for p in db:
+        if p["id"] in owned_ids and p["id"] not in profile.get("disliked_ids", set()):
+            bonus, days = rotation(last_worn, p["id"], today)
+            scored.append((profile_score(p, profile) + bonus, days, p))
+    scored.sort(key=lambda x: x[0], reverse=True)
+    fresh = [x for x in scored if x[1] is None or x[1] > 1]
+    recent = [x for x in scored if not (x[1] is None or x[1] > 1)]
+    return [(p, days) for _, days, p in fresh + recent]
+
+
+def worn_text(days: int | None) -> str:
+    if days is None:
+        return "아직 안 뿌린 향수"
+    return "오늘 뿌린 향수" if days == 0 else f"뿌린 지 {days}일"
+
+
+# 기온대별로 어울리는 향 계열 (글 없이 '오늘 뭐 뿌릴까?'를 누를 때 쓰는 규칙, AI 없음)
+WEATHER_ACCORDS = [
+    (24, ["citrus", "fresh", "aquatic", "green", "marine", "ozonic"]),
+    (15, ["floral", "green", "citrus", "aromatic", "fruity", "fresh spicy"]),
+    (5, ["woody", "aromatic", "powdery", "musky", "warm spicy", "iris"]),
+    (-99, ["amber", "vanilla", "warm spicy", "leather", "sweet", "balsamic", "tobacco"]),
+]
+
+
+def weather_profile(temp: float, rainy: bool) -> dict:
+    accords = next(a for limit, a in WEATHER_ACCORDS if temp >= limit)
+    if rainy:
+        accords = accords + ["earthy", "mossy"]
+    return {"accords": accords, "notes": [], "avoid": [], "gender": "any", "summary_kr": ""}
+
+
+def today_pick(db: list[dict], owned_ids: set[str], profile: dict, last_worn: dict[str, str], k: int = 2) -> list[dict]:
+    """서랍에서 오늘 뿌릴 향수 k개 (전체 추천 없이 가볍게 고름)"""
+    picks = []
+    for p, days in rank_owned(db, owned_ids, profile, last_worn)[:k]:
+        picks.append({
+            "perfume": to_card(p, "", "", ""),
+            "matched_accords": [a for a in p["accords"] if a in profile["accords"]],
+            "days_since_worn": days,
+        })
+    return picks
+
+
 def recommend(client, db: list[dict], vocab: dict, caption: str, mood_text: str, weather_text: str,
-              feedback: list[dict] | None = None, pool_ids: set[str] | None = None) -> dict:
-    """pool_ids가 주어지면 '내 향수(위시·좋아요·착용)' 안에서만 추천하고,
+              feedback: list[dict] | None = None, pool_ids: set[str] | None = None,
+              last_worn: dict[str, str] | None = None) -> dict:
+    """pool_ids가 주어지면 '내 향수 서랍(실제로 가진 향수)' 안에서만 추천하고,
     두 번째 카드는 가성비 대안 대신 '내 향수 중 다음으로 잘 맞는 향수'가 됩니다."""
     timings, attempts, models_used = {}, [], {}
 
@@ -373,14 +443,20 @@ def recommend(client, db: list[dict], vocab: dict, caption: str, mood_text: str,
         feedback = feedback.result()
     if hasattr(pool_ids, "result"):
         pool_ids = pool_ids.result()
+    if hasattr(last_worn, "result"):
+        last_worn = last_worn.result()
     profile.update(feedback_to_profile(feedback or [], {p["id"]: p for p in db}))
 
     mine = pool_ids is not None
     if mine:
-        pool = [p for p in db if p["id"] in pool_ids and p["id"] not in profile["disliked_ids"]]
-        if len(pool) < 2:
-            raise MyPoolTooSmall("내 향수가 2개 이상 필요해요. 위시리스트·좋아요·착용 기록에 향수를 더 담아주세요.")
-        candidates = sorted(pool, key=lambda p: profile_score(p, profile), reverse=True)[:LUXURY_CANDIDATES]
+        ranked = rank_owned(db, pool_ids, profile, last_worn or {})
+        if len(ranked) < 2:
+            raise MyPoolTooSmall("서랍에 향수가 2개 이상 있어야 해요. 내 향수 서랍에 가지고 있는 향수를 넣어주세요.")
+        # 어제·오늘 뿌린 향수는 후보에서 뺌 (그러면 2개 미만이 될 때는 그대로 둠)
+        fresh = [(p, d) for p, d in ranked if d is None or d > 1]
+        ranked = fresh if len(fresh) >= 2 else ranked
+        worn_days = {p["id"]: d for p, d in ranked}
+        candidates = [p for p, _ in ranked][:OWNED_CANDIDATES]
     else:
         candidates = top_candidates(db, profile, "luxury", LUXURY_CANDIDATES)
 
@@ -409,7 +485,9 @@ def recommend(client, db: list[dict], vocab: dict, caption: str, mood_text: str,
     shared = ", ".join(n.title() for n in (shared_notes or shared_accords)[:5])
     if mine:
         dupe_matched = matched_keywords(dupe)
-        dupe_reason = "내 향수 중 다음으로 잘 맞는 향" + (f" · 취향 키워드 일치: {', '.join(dupe_matched)}" if dupe_matched else "")
+        dupe_reason = "내 서랍에서 다음으로 잘 맞는 향" + (f" · 취향 키워드 일치: {', '.join(dupe_matched)}" if dupe_matched else "")
+        luxury_reason += f" · {worn_text(worn_days.get(luxury['id']))}"
+        dupe_reason += f" · {worn_text(worn_days.get(dupe['id']))}"
     else:
         dupe_reason = f"럭셔리 픽과 향 구조 유사도 {round(sim * 100)}%" + (f" · 공통: {shared}" if shared else "")
 
@@ -477,3 +555,30 @@ def similar_perfumes(db: list[dict], perfume_id: str, limit: int = 5) -> list[di
         shared = ", ".join(n.title() for n in (shared_notes or shared_accords)[:4])
         cards.append(to_card(p, "", "", f"유사도 {round(sim * 100)}%" + (f" · 공통: {shared}" if shared else "")))
     return cards
+
+
+# ==========================================
+# 서랍 빈자리 추천: 내 향수 서랍에 없는 향 계열과, 그 계열의 대표 향수 (AI 없음)
+# ==========================================
+GAP_FAMILIES = ["woody", "citrus", "floral", "sweet", "aromatic", "fresh", "fruity", "powdery", "warm spicy",
+                "vanilla", "musky", "green", "amber", "white floral", "rose", "leather", "aquatic"]
+
+
+def collection_gaps(db: list[dict], owned_ids: set[str], limit: int = 3) -> list[dict]:
+    """서랍 향수들의 주요 향 계열(상위 3개)에 한 번도 나오지 않는 계열을 찾아,
+    그 계열이 가장 강한 향수 중 리뷰가 가장 많은 것을 하나씩 제안"""
+    owned = [p for p in db if p["id"] in owned_ids]
+    if not owned:
+        return []
+    present = {a for p in owned for a in p["accords"][:3]}
+    gaps = []
+    for family in GAP_FAMILIES:
+        if family in present:
+            continue
+        best = max((p for p in db if p["accords"][0] == family and p["tier"] == "luxury" and p["id"] not in owned_ids),
+                   key=lambda p: p.get("rating_count", 0), default=None)
+        if best:
+            gaps.append({"accord": family, "perfume": to_card(best, "", "", "")})
+        if len(gaps) == limit:
+            break
+    return gaps

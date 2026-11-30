@@ -79,6 +79,21 @@ class _WishlistScreenState extends State<WishlistScreen> {
     );
   }
 
+  // 위시리스트의 향수를 샀을 때: 내 향수 서랍에 넣고 위시리스트에서는 뺌
+  Future<void> _moveToDrawer(Map<String, dynamic> perfume) async {
+    final full = await _fullInfo(perfume);
+    final ok = await ScentStore.setOwned(full, true);
+    if (ok) await ScentStore.setWished(perfume, false);
+    await _load();
+    if (!mounted) return;
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(
+        content: Text(ok ? '🧴 내 향수 서랍으로 옮겼어요.' : '서랍 저장에 실패했습니다.'),
+        behavior: SnackBarBehavior.floating,
+      ),
+    );
+  }
+
   // 최소 정보만 있는 향수는 상세 화면을 열기 전에 서버 DB에서 전체 정보를 찾아 채움
   Future<Map<String, dynamic>> _fullInfo(Map<String, dynamic> perfume) async {
     if (perfume['tier'] != null) return perfume;
@@ -165,7 +180,7 @@ class _WishlistScreenState extends State<WishlistScreen> {
                   _buildTab(
                     kind: _PickKind.wish,
                     items: _wishes,
-                    hint: '사고 싶은 향수 모음이에요. 추천에는 영향을 주지 않아요.',
+                    hint: '사고 싶은 향수 모음이에요. 샀으면 "샀어요"를 눌러 내 향수 서랍으로 옮기세요.',
                     emptyIcon: Icons.favorite_border,
                     emptyTitle: '아직 담은 향수가 없습니다',
                     emptyBody: '추천 결과나 🔍 향수 검색에서 ♡ 위시 버튼을 눌러 사고 싶은 향수를 모아보세요.',
@@ -289,6 +304,18 @@ class _WishlistScreenState extends State<WishlistScreen> {
                 ],
               ),
             ),
+            if (kind == _PickKind.wish)
+              TextButton(
+                style: TextButton.styleFrom(
+                  foregroundColor: const Color(0xFF8C7B65),
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
+                  minimumSize: Size.zero,
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                onPressed: () => _moveToDrawer(perfume),
+                child: Text('샀어요',
+                    style: GoogleFonts.notoSans(fontSize: 12, fontWeight: FontWeight.w700)),
+              ),
             IconButton(
               visualDensity: VisualDensity.compact,
               icon: Icon(icon, size: 20, color: color),

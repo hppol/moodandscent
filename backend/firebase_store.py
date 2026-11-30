@@ -91,14 +91,27 @@ def _list_docs(collection: str) -> list[dict]:
 
 
 def fetch_my_perfume_ids() -> set[str]:
-    """'내 향수' = 위시리스트 + 👍한 향수 + 착용 캘린더에 기록한 향수 (빠른 추천 '내 향수 안에서' 모드용)"""
+    """'내 향수' = 내 향수 서랍(owned)에 넣은, 실제로 가진 향수 ('내 서랍 안에서' 추천용)"""
     if not enabled():
         return set()
     ids = set()
     try:
-        ids |= {d.get("perfumeId") for d in _list_docs("wishlist")}
-        ids |= {d.get("perfumeId") for d in _list_docs("feedback") if d.get("vote") == 1}
-        ids |= {(d.get("perfume") or {}).get("id") for d in _list_docs("wear_log")}
+        ids |= {d.get("perfumeId") for d in _list_docs("owned")}
     except Exception as e:
         print(f"My perfumes fetch note: {e}")
     return {i for i in ids if i}
+
+
+def fetch_last_worn() -> dict[str, str]:
+    """향수 id → 마지막으로 뿌린 날('yyyy-MM-dd'). 착용 캘린더(wear_log) 기준, 서랍 추천의 로테이션 보정용"""
+    if not enabled():
+        return {}
+    last = {}
+    try:
+        for d in _list_docs("wear_log"):
+            pid, day = (d.get("perfume") or {}).get("id"), d.get("dateKey", "")
+            if pid and day > last.get(pid, ""):
+                last[pid] = day
+    except Exception as e:
+        print(f"Wear log fetch note: {e}")
+    return last
