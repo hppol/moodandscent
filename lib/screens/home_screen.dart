@@ -247,7 +247,7 @@ class _HomeScreenState extends State<HomeScreen> {
           IconButton(
             icon: const Icon(Icons.favorite_border,
                 color: Color(0xFF222222), size: 22),
-            tooltip: 'MY PICKS (위시 · 좋아요 · 별로예요)',
+            tooltip: '위시리스트',
             onPressed: () {
               _open(const WishlistScreen());
             },

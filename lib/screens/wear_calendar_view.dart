@@ -73,6 +73,8 @@ class WearCalendarView extends StatefulWidget {
 const _luxuryTint = Color(0xFFEFE6D8);
 const _affordableTint = Color(0xFFE5ECE0);
 const _accent = Color(0xFF8C7B65);
+const _sundayColor = Color(0xFFC9524F);
+const _saturdayColor = Color(0xFF4A78B8);
 
 class _WearCalendarViewState extends State<WearCalendarView> {
   DateTime _month = DateTime(DateTime.now().year, DateTime.now().month);
@@ -83,6 +85,7 @@ class _WearCalendarViewState extends State<WearCalendarView> {
   bool _isLoading = true;
   final GlobalKey _panelKey = GlobalKey();
   bool _sideBySide = false;
+  bool _sheetOpen = false; // 좁은 화면: 향수 고르기 창이 열려 있는지
 
   @override
   void initState() {
@@ -168,7 +171,11 @@ class _WearCalendarViewState extends State<WearCalendarView> {
                           style: GoogleFonts.notoSans(
                               fontSize: 11.5,
                               fontWeight: FontWeight.w600,
-                              color: d == '일' ? const Color(0xFFB0605F) : const Color(0xFF8C8374))),
+                              color: d == '일'
+                                  ? _sundayColor
+                                  : d == '토'
+                                      ? _saturdayColor
+                                      : const Color(0xFF8C8374))),
                     ),
                   ))
               .toList(),
@@ -218,12 +225,64 @@ class _WearCalendarViewState extends State<WearCalendarView> {
       _changing = false;
     });
     if (_sideBySide) return;
+    if (_wear[key] == null) {
+      _openPickSheet();
+      return;
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final ctx = _panelKey.currentContext;
       if (ctx != null) {
         Scrollable.ensureVisible(ctx, duration: const Duration(milliseconds: 300), alignment: 0.0);
       }
     });
+  }
+
+  // 좁은 화면(휴대폰): 아래에서 올라오는 창에서 그날 뿌린 향수를 고름
+  Future<void> _openPickSheet() async {
+    _sheetOpen = true;
+    await showModalBottomSheet(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: const Color(0xFFF9F8F6),
+      shape: const RoundedRectangleBorder(borderRadius: BorderRadius.vertical(top: Radius.circular(24))),
+      builder: (sheetContext) => ConstrainedBox(
+        constraints: BoxConstraints(maxHeight: MediaQuery.of(sheetContext).size.height * 0.86),
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.fromLTRB(18, 10, 18, 24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Center(
+                child: Container(
+                  width: 38,
+                  height: 4,
+                  margin: const EdgeInsets.only(bottom: 14),
+                  decoration: BoxDecoration(
+                      color: const Color(0xFFD9D1C3), borderRadius: BorderRadius.circular(2)),
+                ),
+              ),
+              Text('${_dayLabel(_selected)} · 뿌린 향수 기록',
+                  style: GoogleFonts.notoSans(
+                      fontSize: 17, fontWeight: FontWeight.w800, color: const Color(0xFF1F1F1F))),
+              const SizedBox(height: 6),
+              _pickOptions(),
+            ],
+          ),
+        ),
+      ),
+    );
+    _sheetOpen = false;
+  }
+
+  // 착용 기록 저장 (고르기 창이 열려 있으면 닫음)
+  Future<void> _record(Map<String, dynamic> perfume,
+      {String historyId = '', String ootdThumb = '', String userStory = ''}) async {
+    await ScentStore.setWear(
+        dateKey: _selected, perfume: perfume, historyId: historyId, ootdThumb: ootdThumb, userStory: userStory);
+    if (!mounted) return;
+    if (_sheetOpen) Navigator.of(context).pop();
+    _load();
   }
 
   Widget _legend(Color color, String label) {
@@ -267,14 +326,22 @@ class _WearCalendarViewState extends State<WearCalendarView> {
         final key = ScentStore.dateKey(DateTime(_month.year, _month.month, day));
         return GestureDetector(
           onTap: () => _select(key),
-          child: _dayCell(day, _wear[key], isToday: key == today, isSelected: key == _selected),
+          child: _dayCell(day, _wear[key],
+              isToday: key == today, isSelected: key == _selected, weekday: i % 7),
         );
       },
     );
   }
 
   // 날짜 칸: 칸 너비에 맞춰 글자 크기 조절, 넓으면 브랜드 + 이름, 좁으면 이름만
-  Widget _dayCell(int day, Map<String, dynamic>? entry, {required bool isToday, required bool isSelected}) {
+  Widget _dayCell(int day, Map<String, dynamic>? entry,
+      {required bool isToday, required bool isSelected, required int weekday}) {
+    // weekday: 0 = 일요일(빨강), 6 = 토요일(파랑)
+    final dayColor = weekday == 0
+        ? _sundayColor
+        : weekday == 6
+            ? _saturdayColor
+            : const Color(0xFF3B352D);
     final perfume = Map<String, dynamic>.from(entry?['perfume'] ?? {});
     final hasPhoto = ((entry?['ootdThumb'] ?? '') as String).isNotEmpty;
     final tint = entry == null
@@ -311,7 +378,7 @@ class _WearCalendarViewState extends State<WearCalendarView> {
                       style: GoogleFonts.notoSans(
                           fontSize: (w * 0.16).clamp(10.0, 14.0),
                           fontWeight: FontWeight.w700,
-                          color: isToday ? Colors.white : const Color(0xFF3B352D))),
+                          color: isToday ? Colors.white : dayColor)),
                 ),
                 const Spacer(),
                 if (hasPhoto)
@@ -365,7 +432,9 @@ class _WearCalendarViewState extends State<WearCalendarView> {
                 style: GoogleFonts.notoSans(fontSize: 15, fontWeight: FontWeight.w800, color: const Color(0xFF1F1F1F))),
             const Spacer(),
             if (entry != null && !_changing) ...[
-              TextButton(onPressed: () => setState(() => _changing = true), child: const Text('바꾸기')),
+              TextButton(
+                  onPressed: () => _sideBySide ? setState(() => _changing = true) : _openPickSheet(),
+                  child: const Text('바꾸기')),
               TextButton(
                 style: TextButton.styleFrom(foregroundColor: const Color(0xFF9A5B4F)),
                 onPressed: () async {
@@ -380,7 +449,24 @@ class _WearCalendarViewState extends State<WearCalendarView> {
           ],
         ),
         const SizedBox(height: 6),
-        if (entry != null && !_changing) _entryCard(entry) else _pickOptions(),
+        if (entry != null && !_changing)
+          _entryCard(entry)
+        else if (_sideBySide)
+          _pickOptions()
+        else
+          ElevatedButton.icon(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFF1E1E1E),
+              foregroundColor: Colors.white,
+              elevation: 0,
+              padding: const EdgeInsets.symmetric(vertical: 15),
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+            ),
+            onPressed: _openPickSheet,
+            icon: const Icon(Icons.add, size: 18),
+            label: Text('이날 뿌린 향수 기록하기',
+                style: GoogleFonts.notoSans(fontSize: 14, fontWeight: FontWeight.w700)),
+          ),
       ],
     );
   }
@@ -463,43 +549,25 @@ class _WearCalendarViewState extends State<WearCalendarView> {
           dayItems.isEmpty
               ? '이날 받은 추천이 없어요. 내 서랍에서 고르거나 검색해서 기록할 수 있어요.'
               : '이날 받은 추천 ${dayItems.length}개 중에서 실제로 입고 뿌린 향수를 골라주세요.',
-          style: GoogleFonts.notoSans(fontSize: 12, color: const Color(0xFF8C8374)),
+          style: GoogleFonts.notoSans(fontSize: 12.5, color: const Color(0xFF8C8374)),
         ),
         const SizedBox(height: 10),
         ...dayItems.map(_historyOption),
         if (_owned.isNotEmpty) ...[
           Padding(
             padding: const EdgeInsets.fromLTRB(2, 4, 2, 8),
-            child: Text('내 향수 서랍에서 고르기',
-                style: GoogleFonts.notoSans(
-                    fontSize: 12.5, fontWeight: FontWeight.w700, color: const Color(0xFF3B352D))),
+            child: Row(
+              children: [
+                Text('내 향수 서랍에서 고르기',
+                    style: GoogleFonts.notoSans(
+                        fontSize: 13.5, fontWeight: FontWeight.w700, color: const Color(0xFF3B352D))),
+                const Spacer(),
+                Text('오래 안 뿌린 순',
+                    style: GoogleFonts.notoSans(fontSize: 11.5, color: const Color(0xFFA39A8C))),
+              ],
+            ),
           ),
-          Wrap(
-            spacing: 6,
-            runSpacing: 6,
-            children: _owned.map((perfume) {
-              return ActionChip(
-                backgroundColor: Colors.white,
-                side: const BorderSide(color: Color(0xFFE0D8CA)),
-                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
-                avatar: Container(
-                  width: 10,
-                  height: 10,
-                  decoration: BoxDecoration(
-                    color: Color(accordColorValue(
-                        List<String>.from(perfume['accords'] ?? []).firstOrNull)),
-                    shape: BoxShape.circle,
-                  ),
-                ),
-                label: Text('${perfume['brand'] ?? ''} · ${perfume['name'] ?? ''}',
-                    style: GoogleFonts.notoSans(fontSize: 12, color: const Color(0xFF2B2824))),
-                onPressed: () async {
-                  await ScentStore.setWear(dateKey: _selected, perfume: perfume);
-                  _load();
-                },
-              );
-            }).toList(),
-          ),
+          _ownedGrid(),
           const SizedBox(height: 12),
         ],
         OutlinedButton.icon(
@@ -508,15 +576,177 @@ class _WearCalendarViewState extends State<WearCalendarView> {
               context,
               MaterialPageRoute(builder: (_) => const SearchScreen(pickMode: true)),
             );
-            if (picked != null) {
-              await ScentStore.setWear(dateKey: _selected, perfume: picked);
-              _load();
-            }
+            if (picked != null) _record(picked);
           },
           icon: const Icon(Icons.search, size: 18),
           label: const Text('향수 검색해서 직접 기록'),
         ),
       ],
+    );
+  }
+
+  // 서랍 향수를 같은 크기의 병 카드 격자로 보여줌 (좁으면 3열, 오래 안 뿌린 순)
+  Widget _ownedGrid() {
+    // 향수 id → 마지막으로 뿌린 날
+    final lastWorn = <String, String>{};
+    for (final e in _wear.entries) {
+      final id = (e.value['perfume'] as Map?)?['id']?.toString();
+      if (id != null && e.key.compareTo(lastWorn[id] ?? '') > 0) lastWorn[id] = e.key;
+    }
+    final today = DateTime.now();
+    int? daysSince(Map<String, dynamic> p) {
+      final last = lastWorn[p['id']];
+      if (last == null) return null;
+      return DateTime(today.year, today.month, today.day).difference(DateTime.parse(last)).inDays;
+    }
+
+    // 안 뿌린 향수 먼저, 그다음 뿌린 지 오래된 순
+    final sorted = [..._owned]..sort((a, b) {
+        final da = daysSince(a), db = daysSince(b);
+        if (da == null && db == null) return 0;
+        if (da == null) return -1;
+        if (db == null) return 1;
+        return db.compareTo(da);
+      });
+    final currentId = (_wear[_selected]?['perfume'] as Map?)?['id'];
+
+    return LayoutBuilder(builder: (context, c) {
+      const gap = 8.0;
+      final columns = c.maxWidth >= 560 ? 4 : 3;
+      final cardWidth = (c.maxWidth - gap * (columns - 1)) / columns - 0.1;
+      return Wrap(
+        spacing: gap,
+        runSpacing: gap,
+        children: sorted.map((perfume) {
+          final days = daysSince(perfume);
+          final worn = days == null
+              ? '아직 안 뿌림'
+              : days == 0
+                  ? '오늘 뿌림'
+                  : days < 0
+                      ? '기록 있음'
+                      : '뿌린 지 $days일';
+          return _miniBottle(perfume, worn, perfume['id'] == currentId, cardWidth);
+        }).toList(),
+      );
+    });
+  }
+
+  Widget _miniBottle(Map<String, dynamic> perfume, String worn, bool current, double width) {
+    final accords = List<String>.from(perfume['accords'] ?? []);
+    final tint = Color(accordColorValue(accords.isEmpty ? null : accords.first));
+    return GestureDetector(
+      onTap: () => _record(perfume),
+      child: Container(
+        width: width,
+        padding: const EdgeInsets.fromLTRB(6, 12, 6, 10),
+        decoration: BoxDecoration(
+          color: current ? const Color(0xFFFDF6EA) : Colors.white,
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(
+              color: current ? const Color(0xFFD9BF8C) : const Color(0xFFECE7DE), width: current ? 1.4 : 1),
+        ),
+        child: Column(
+          children: [
+            Stack(
+              clipBehavior: Clip.none,
+              alignment: Alignment.topCenter,
+              children: [
+                Column(
+                  children: [
+                    Container(
+                      width: 20,
+                      height: 9,
+                      decoration: const BoxDecoration(
+                        borderRadius: BorderRadius.vertical(top: Radius.circular(3), bottom: Radius.circular(1)),
+                        gradient: LinearGradient(
+                            colors: [Color(0xFFE9D3A3), Color(0xFFB8955A), Color(0xFF8E6E3B)]),
+                      ),
+                    ),
+                    Container(width: 13, height: 4, color: const Color(0xFFDCD3C2)),
+                    Container(
+                      width: 54,
+                      height: 64,
+                      decoration: BoxDecoration(
+                        borderRadius:
+                            const BorderRadius.vertical(top: Radius.circular(14), bottom: Radius.circular(8)),
+                        gradient: LinearGradient(
+                          colors: [
+                            Color.lerp(Colors.white, tint, 0.28)!,
+                            Color.lerp(Colors.white, tint, 0.62)!,
+                          ],
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                        ),
+                        border:
+                            Border.all(color: Color.lerp(const Color(0xFFE0D6C3), tint, 0.35)!, width: 1),
+                      ),
+                      alignment: Alignment.center,
+                      child: Container(
+                        width: 46,
+                        padding: const EdgeInsets.symmetric(vertical: 4),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFFFFDF8).withOpacity(0.92),
+                          borderRadius: BorderRadius.circular(3),
+                          border: Border.all(color: const Color(0xFFE6DCC8), width: 0.8),
+                        ),
+                        child: Text(
+                          accords.isEmpty ? '' : accordLabel(accords.first),
+                          textAlign: TextAlign.center,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: GoogleFonts.notoSans(fontSize: 8, color: const Color(0xFF8C8374)),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                if (current)
+                  const Positioned(
+                    right: -18,
+                    top: -4,
+                    child: Icon(Icons.check_circle, size: 17, color: Color(0xFFB8955A)),
+                  ),
+              ],
+            ),
+            const SizedBox(height: 7),
+            // 브랜드명이 길면 두 줄까지 (카드 높이가 같도록 두 줄 높이로 고정)
+            SizedBox(
+              height: 27,
+              child: Center(
+                child: Text(
+                  (perfume['brand'] ?? '').toString().toUpperCase(),
+                  textAlign: TextAlign.center,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: GoogleFonts.cormorantGaramond(
+                      fontSize: 11,
+                      height: 1.15,
+                      fontWeight: FontWeight.w800,
+                      letterSpacing: 0.8,
+                      color: _accent),
+                ),
+              ),
+            ),
+            const SizedBox(height: 1),
+            SizedBox(
+              height: 34,
+              child: Center(
+                child: Text(
+                  perfume['name'] ?? '',
+                  textAlign: TextAlign.center,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: GoogleFonts.notoSans(
+                      fontSize: 12.5, height: 1.25, fontWeight: FontWeight.w700, color: const Color(0xFF2B2824)),
+                ),
+              ),
+            ),
+            const SizedBox(height: 5),
+            Text(worn, style: GoogleFonts.notoSans(fontSize: 11, color: const Color(0xFF8C8374))),
+          ],
+        ),
+      ),
     );
   }
 
@@ -531,16 +761,9 @@ class _WearCalendarViewState extends State<WearCalendarView> {
             side: const BorderSide(color: Color(0xFFE0D8CA)),
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
           ),
-          onPressed: () async {
-            await ScentStore.setWear(
-              dateKey: _selected,
-              perfume: perfume,
-              historyId: item.id,
-              ootdThumb: item.userOotdBase64, // 진열장에는 이미 썸네일로 저장되어 있음
-              userStory: item.userStory,
-            );
-            _load();
-          },
+          // 진열장에는 착장 사진이 이미 썸네일로 저장되어 있음
+          onPressed: () => _record(perfume,
+              historyId: item.id, ootdThumb: item.userOotdBase64, userStory: item.userStory),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [

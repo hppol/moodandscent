@@ -3,7 +3,9 @@ import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import '../models/curation_history.dart';
 import '../services/scent_store.dart';
+import '../utils/perfume_lookup.dart';
 import '../utils/scent_labels.dart';
+import 'perfume_detail_screen.dart';
 
 // 인사이트: [취향 리포트] 진열장·피드백 기반 향 계열 통계 / [AI 검증 로그] 서버가 남긴 추천 기록
 class InsightsScreen extends StatefulWidget {
@@ -228,6 +230,15 @@ class _InsightsScreenState extends State<InsightsScreen> {
               ),
             ),
           ],
+          if (likes.isNotEmpty || dislikes.isNotEmpty) ...[
+            const SizedBox(height: 24),
+            _sectionTitle('내가 평가한 향수',
+                '👍는 비슷한 계열을 더 추천하고, 👎는 추천 후보에서 빼요. ✕를 누르면 평가가 취소돼요.'),
+            const SizedBox(height: 12),
+            if (likes.isNotEmpty) _ratedCard('👍 좋아요', likes, const Color(0xFF5E7A55)),
+            if (likes.isNotEmpty && dislikes.isNotEmpty) const SizedBox(height: 10),
+            if (dislikes.isNotEmpty) _ratedCard('👎 별로예요', dislikes, const Color(0xFF9A5B4F)),
+          ],
           if (topBrands.isNotEmpty) ...[
             const SizedBox(height: 24),
             _sectionTitle('자주 추천된 브랜드', null),
@@ -262,6 +273,80 @@ class _InsightsScreenState extends State<InsightsScreen> {
               ),
             ),
           ],
+        ],
+      ),
+    );
+  }
+
+  // 평가한 향수 목록 카드: 누르면 상세 화면, ✕는 평가 취소
+  Widget _ratedCard(String title, List<Map<String, dynamic>> docs, Color color) {
+    return _card(
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(top: 4, bottom: 2),
+            child: Text('$title ${docs.length}개',
+                style: GoogleFonts.notoSans(
+                    fontSize: 13, fontWeight: FontWeight.w700, color: color)),
+          ),
+          ...docs.map((doc) {
+            final perfume = perfumeOfDoc(doc);
+            return InkWell(
+              borderRadius: BorderRadius.circular(10),
+              onTap: () async {
+                final full = await fullPerfumeInfo(perfume);
+                if (!mounted) return;
+                await Navigator.push(
+                  context,
+                  MaterialPageRoute(builder: (_) => PerfumeDetailScreen(perfume: full)),
+                );
+                _load();
+              },
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 4),
+                child: Row(
+                  children: [
+                    Container(
+                      width: 10,
+                      height: 10,
+                      decoration: BoxDecoration(
+                        color: Color(accordColorValue(
+                            List<String>.from(perfume['accords'] ?? []).firstOrNull)),
+                        shape: BoxShape.circle,
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text((perfume['brand'] ?? '').toString(),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: GoogleFonts.notoSans(fontSize: 11.5, color: _inkMuted)),
+                          Text((perfume['name'] ?? '').toString(),
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: GoogleFonts.notoSans(
+                                  fontSize: 14, fontWeight: FontWeight.w700, color: _ink)),
+                        ],
+                      ),
+                    ),
+                    IconButton(
+                      visualDensity: VisualDensity.compact,
+                      icon: const Icon(Icons.close, size: 18, color: _inkMuted),
+                      tooltip: '평가 취소',
+                      onPressed: () async {
+                        await ScentStore.setVote(perfume, 0);
+                        _load();
+                      },
+                    ),
+                  ],
+                ),
+              ),
+            );
+          }),
         ],
       ),
     );
